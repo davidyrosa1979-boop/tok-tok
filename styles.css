@@ -2552,6 +2552,22 @@ body.toktok-theme {
 /* ===================================================================
    BOTONES Y ESTILOS DE NORMAS Y CONTROL DEL ANFITRIÓN
    =================================================================== */
+.btn-info {
+  background: rgba(37, 244, 238, 0.12);
+  border: 1px solid rgba(37, 244, 238, 0.4);
+  color: #25f4ee;
+  font-weight: 600;
+  transition: all 0.2s ease;
+}
+
+.btn-info:hover {
+  background: rgba(37, 244, 238, 0.25);
+  border-color: #25f4ee;
+  color: #fff;
+  transform: translateY(-2px);
+  box-shadow: 0 0 14px rgba(37, 244, 238, 0.4);
+}
+
 .btn-rules {
   background: rgba(255, 255, 255, 0.08);
   border: 1px solid var(--border-glass);

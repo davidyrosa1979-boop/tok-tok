@@ -110,6 +110,12 @@
           <span>Cambiar Usuario</span>
         </button>
 
+        <!-- Botón Información del Sistema -->
+        <button class="btn-pill btn-info" id="openInfoModalBtn" title="Ver información del sistema y novedades">
+          <span class="btn-icon">ℹ️</span>
+          <span>Información</span>
+        </button>
+
         <!-- Botón Normas de la Comunidad -->
         <button class="btn-pill btn-rules" id="openRulesModalBtn" title="Ver normas de la comunidad">
           <span class="btn-icon">📜</span>
@@ -441,10 +447,10 @@
         <div id="authPaneLogin" class="auth-pane active">
           <div class="reg-notice-box" style="margin-bottom: 16px;">
             <div class="reg-notice-item" style="border-left: 3px solid #ffd700; background: rgba(255, 215, 0, 0.08);">
-              <span class="reg-icon">👑</span>
+              <span class="reg-icon">🔒</span>
               <div>
-                <strong style="color: #ffd700;">Identificación Oficial por Correo</strong>
-                <p>El Creador Oficial (David / DYR) y Rosa (VIP) se identifican automáticamente mediante su correo registrado para acceder con monedas infinitas y control total.</p>
+                <strong style="color: #ffd700;">Acceso Seguro Creador y VIP con Contraseña</strong>
+                <p>Introduce tu correo registrado y tu contraseña de seguridad. El Creador Oficial (David / DYR) y Rosa (VIP) cuentan con acceso exclusivo protegido por contraseña criptográfica para acceder a su panel y monedas infinitas.</p>
               </div>
             </div>
           </div>
@@ -455,7 +461,16 @@
             <div class="form-group">
               <label for="loginEmailInput">Introduce tu Correo Electrónico Registrado: <span class="required-star">*</span></label>
               <input type="email" id="loginEmailInput" class="form-input" placeholder="ejemplo: tu_correo@gmail.com" required autocomplete="email" style="font-size: 15px; padding: 12px 14px;" />
-              <span class="input-hint">🔒 Acceso exclusivo por correo electrónico para garantizar la máxima seguridad y evitar que nadie suplante tu cuenta. No se permite el acceso por @usuario.</span>
+              <span class="input-hint">🔒 Acceso exclusivo por correo electrónico verificado.</span>
+            </div>
+
+            <div class="form-group" style="margin-top: 12px;">
+              <label for="loginPasswordInput">Contraseña de Seguridad: <span class="required-star">*</span></label>
+              <div style="position: relative;">
+                <input type="password" id="loginPasswordInput" class="form-input" placeholder="Introduce tu contraseña" required autocomplete="current-password" style="font-size: 15px; padding: 12px 42px 12px 14px;" />
+                <button type="button" id="toggleLoginPasswordBtn" style="position: absolute; right: 12px; top: 50%; transform: translateY(-50%); background: none; border: none; color: #94a3b8; cursor: pointer; font-size: 16px; padding: 4px;" title="Ver/Ocultar contraseña">👁️</button>
+              </div>
+              <span class="input-hint">🔒 Protege tu cuenta frente a cualquier acceso no autorizado.</span>
             </div>
 
             <button type="submit" class="btn-primary-action btn-submit-register" id="btnSubmitLogin" style="margin-top: 14px;">
@@ -500,6 +515,15 @@
               <label for="mandRegEmail">Correo Electrónico Válido: <span class="required-star">*</span></label>
               <input type="email" id="mandRegEmail" class="form-input" placeholder="Ej: usuario@gmail.com" maxlength="60" required autocomplete="email" />
               <span class="input-hint">Obligatorio. Se verificará la sintaxis real (ejemplo@dominio.com).</span>
+            </div>
+
+            <div class="form-group">
+              <label for="mandRegPassword">Contraseña de Seguridad: <span class="required-star">*</span></label>
+              <div style="position: relative;">
+                <input type="password" id="mandRegPassword" class="form-input" placeholder="Mínimo 6 caracteres" minlength="6" required autocomplete="new-password" style="font-size: 15px; padding: 12px 42px 12px 14px;" />
+                <button type="button" id="toggleRegPasswordBtn" style="position: absolute; right: 12px; top: 50%; transform: translateY(-50%); background: none; border: none; color: #94a3b8; cursor: pointer; font-size: 16px; padding: 4px;" title="Ver/Ocultar contraseña">👁️</button>
+              </div>
+              <span class="input-hint">Necesitarás esta contraseña para iniciar sesión.</span>
             </div>
 
             <div class="form-group">
@@ -942,8 +966,8 @@
         <div class="modal-title-box">
           <span class="modal-emoji">📲</span>
           <div>
-            <h3>Descargar Tok Tok v1.3.0 <span style="font-size: 13px; color: #fe2c55; border: 1px solid #fe2c55; padding: 1px 6px; border-radius: 4px; vertical-align: middle;">+18</span></h3>
-            <span class="modal-subtitle">Tok Tok Oficial en la Nube 24/7 • Exclusivo para mayores de 18 años</span>
+            <h3>Descargar Tok Tok v1.4.0 <span style="font-size: 13px; color: #fe2c55; border: 1px solid #fe2c55; padding: 1px 6px; border-radius: 4px; vertical-align: middle;">+18</span></h3>
+            <span class="modal-subtitle">Tok Tok Oficial en la Nube 24/7 • Edición Segura Criptográfica • +18</span>
           </div>
         </div>
         <button class="modal-close-btn" id="closeDownloadModalBtn">&times;</button>
@@ -955,8 +979,8 @@
           <div class="dl-step-banner" style="grid-column: 1 / -1; background: rgba(37, 244, 238, 0.08); border: 1px solid rgba(37, 244, 238, 0.3); border-radius: var(--radius-md); padding: 12px 16px; display: flex; align-items: center; gap: 12px; margin-bottom: 8px;">
             <span style="font-size: 24px;">🌐</span>
             <div style="font-size: 12.5px; line-height: 1.4;">
-              <strong style="color: #00e676; display: block; font-size: 13px;">Servidor Oficial 24/7 Activo en la Nube:</strong>
-              Esta versión v1.3.0 está conectada permanentemente a la nube. Puedes usarla e invitar a amigos en cualquier momento, incluso si el creador no tiene el ordenador encendido.
+              <strong style="color: #00e676; display: block; font-size: 13px;">Servidor Oficial 24/7 Activo en la Nube (v1.4.0):</strong>
+              Esta versión v1.4.0 cuenta con autenticación segura por contraseña, sesión protegida y soporte para hasta 16 participantes en simultáneo.
             </div>
           </div>
 
@@ -968,7 +992,7 @@
               <h4>Instalar App en el Teléfono</h4>
             </div>
             <p class="dl-desc">
-              Instala <strong>Tok Tok v1.3.0</strong> en tu teléfono para acceder a pantalla completa con cámara, micrófono y notificaciones en vivo.
+              Instala <strong>Tok Tok v1.4.0</strong> en tu teléfono para acceder a pantalla completa con cámara, micrófono, regalos y notificaciones en vivo.
             </p>
 
             <button class="btn-primary-action" id="triggerPwaInstallBtn" style="margin-bottom: 12px;">
@@ -982,8 +1006,8 @@
                   Descarga e instala el archivo de la aplicación oficial directamente en tu móvil:
                 </span>
                 <div>
-                  <a href="/toktok.apk" download="toktok-v1.3.0.apk" class="btn-primary-action" id="directApkDownloadBtn" style="display: inline-flex; align-items: center; justify-content: center; gap: 8px; text-decoration: none; padding: 10px 18px; font-size: 13px; font-weight: 700; background: linear-gradient(135deg, #00e676, #00b0ff); color: #000;">
-                    <span>📦 Descargar Tok Tok v1.3.0 (.apk)</span>
+                  <a href="/toktok.apk" download="toktok-v1.4.0.apk" class="btn-primary-action" id="directApkDownloadBtn" style="display: inline-flex; align-items: center; justify-content: center; gap: 8px; text-decoration: none; padding: 10px 18px; font-size: 13px; font-weight: 700; background: linear-gradient(135deg, #00e676, #00b0ff); color: #000;">
+                    <span>📦 Descargar Tok Tok v1.4.0 (.apk)</span>
                   </a>
                 </div>
                 <span style="font-size: 11px; color: #94a3b8; display: block; margin-top: 6px;">
@@ -1372,6 +1396,149 @@
           <span>Enviar 🚀</span>
         </button>
       </form>
+    </div>
+  </div>
+
+  <!-- Modal: Información Oficial y Novedades de Tok Tok -->
+  <div class="modal-backdrop" id="infoModal">
+    <div class="modal-card modal-large" style="max-height: 90vh; display: flex; flex-direction: column;">
+      <div class="modal-header" style="flex-shrink: 0;">
+        <div class="modal-title-box">
+          <span class="modal-emoji">ℹ️</span>
+          <div>
+            <h3 style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+              Información Oficial de Tok Tok 
+              <span style="font-size: 12px; color: #25f4ee; border: 1px solid #25f4ee; padding: 2px 8px; border-radius: 99px; font-weight: 700; background: rgba(37, 244, 238, 0.1);">v1.4.0 (Build 45)</span>
+              <span style="font-size: 11px; color: #fe2c55; border: 1px solid #fe2c55; padding: 2px 7px; border-radius: 6px; font-weight: 800;">🔞 +18</span>
+            </h3>
+            <span class="modal-subtitle">Plataforma de Videollamadas en Vivo Segura • 16 Participantes Simultáneos</span>
+          </div>
+        </div>
+        <button class="modal-close-btn" id="closeInfoModalBtn">&times;</button>
+      </div>
+
+      <div class="modal-body" style="overflow-y: auto; padding-right: 6px;">
+        <!-- Banner de Estado Operativo -->
+        <div style="background: linear-gradient(135deg, rgba(0, 230, 118, 0.12) 0%, rgba(37, 244, 238, 0.08) 100%); border: 1px solid rgba(0, 230, 118, 0.35); border-radius: 12px; padding: 14px 16px; display: flex; align-items: center; gap: 14px; margin-bottom: 16px;">
+          <div style="width: 14px; height: 14px; border-radius: 50%; background: #00e676; box-shadow: 0 0 10px #00e676; flex-shrink: 0; animation: pulse 2s infinite;"></div>
+          <div style="flex: 1;">
+            <strong style="color: #00e676; font-size: 14px; display: block; margin-bottom: 2px;">Sistema Operativo y Protegido 24/7</strong>
+            <span style="font-size: 12.5px; color: #cbd5e1; line-height: 1.4;">
+              Servidor activo en la nube bajo túnel seguro HTTPS Cloudflare con autenticación criptográfica de doble vía y streaming en tiempo real.
+            </span>
+          </div>
+        </div>
+
+        <!-- Grid de Tarjetas de Características y Novedades -->
+        <div class="info-sections-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 14px; margin-bottom: 18px;">
+          
+          <div class="info-card" style="background: rgba(0, 242, 254, 0.06); border: 1px solid rgba(0, 242, 254, 0.28); border-radius: 12px; padding: 16px;">
+            <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 8px;">
+              <span style="font-size: 24px;">🔒</span>
+              <strong style="color: #25f4ee; font-size: 14.5px;">Seguridad Criptográfica scrypt</strong>
+            </div>
+            <p style="font-size: 12.5px; color: #cbd5e1; line-height: 1.5; margin: 0;">
+              Las contraseñas de las cuentas están protegidas mediante derivación criptográfica con sales únicas. Las sesiones emiten tokens seguros de 32 bytes validados en cada petición HTTP, WebSocket y SSE. Bloqueo impenetrable contra fuga de bases de datos y claves.
+            </p>
+          </div>
+
+          <div class="info-card" style="background: rgba(254, 44, 85, 0.06); border: 1px solid rgba(254, 44, 85, 0.28); border-radius: 12px; padding: 16px;">
+            <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 8px;">
+              <span style="font-size: 24px;">🎥</span>
+              <strong style="color: #fe2c55; font-size: 14.5px;">16 Asientos en Vivo Simultáneos</strong>
+            </div>
+            <p style="font-size: 12.5px; color: #cbd5e1; line-height: 1.5; margin: 0;">
+              1 Anfitrión Principal (Asiento 0) + hasta 15 Invitados con cámara y micrófono en simultáneo en el escenario. Transmisión fluida con selección de cuadrícula completa o modo orador destacado, adaptable a móviles y PC.
+            </p>
+          </div>
+
+          <div class="info-card" style="background: rgba(255, 215, 0, 0.06); border: 1px solid rgba(255, 215, 0, 0.28); border-radius: 12px; padding: 16px;">
+            <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 8px;">
+              <span style="font-size: 24px;">👑</span>
+              <strong style="color: #ffd700; font-size: 14.5px;">Creador Supremo y Moderación</strong>
+            </div>
+            <p style="font-size: 12.5px; color: #cbd5e1; line-height: 1.5; margin: 0;">
+              David (DYR) cuenta con privilegios de Creador Oficial, saldo ilimitado de monedas y panel de moderación con botón de <strong>Silenciar a Todos</strong>, intercambio de asientos, expulsión de sala y bloqueo comunitario permanente.
+            </p>
+          </div>
+
+          <div class="info-card" style="background: rgba(168, 85, 247, 0.06); border: 1px solid rgba(168, 85, 247, 0.28); border-radius: 12px; padding: 16px;">
+            <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 8px;">
+              <span style="font-size: 24px;">🏠</span>
+              <strong style="color: #c084fc; font-size: 14.5px;">Sistema Multi-Sala Independiente</strong>
+            </div>
+            <p style="font-size: 12.5px; color: #cbd5e1; line-height: 1.5; margin: 0;">
+              Además de la Sala Oficial DYR, cualquier usuario puede crear su propia sala en vivo, invitando a sus propios amigos con su propio escenario de 15 personas y chat privado independiente.
+            </p>
+          </div>
+
+          <div class="info-card" style="background: rgba(59, 130, 246, 0.06); border: 1px solid rgba(59, 130, 246, 0.28); border-radius: 12px; padding: 16px;">
+            <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 8px;">
+              <span style="font-size: 24px;">📬</span>
+              <strong style="color: #60a5fa; font-size: 14.5px;">Mensajes Privados (DM) y Buzón</strong>
+            </div>
+            <p style="font-size: 12.5px; color: #cbd5e1; line-height: 1.5; margin: 0;">
+              Bandeja de entrada integrada para comunicarse directamente con cualquier usuario registrado, con avisos de mensajes no leídos, búsqueda de conversaciones e historial persistente.
+            </p>
+          </div>
+
+          <div class="info-card" style="background: rgba(0, 230, 118, 0.06); border: 1px solid rgba(0, 230, 118, 0.28); border-radius: 12px; padding: 16px;">
+            <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 8px;">
+              <span style="font-size: 24px;">📲</span>
+              <strong style="color: #00e676; font-size: 14.5px;">Móviles Android APK y PWA iOS</strong>
+            </div>
+            <p style="font-size: 12.5px; color: #cbd5e1; line-height: 1.5; margin: 0;">
+              Disponible para instalar como App nativa en teléfonos Android mediante el paquete <strong>toktok.apk</strong> (v1.4.0) o como Progressive Web App (PWA) de pantalla completa en Safari de iPhone.
+            </p>
+          </div>
+
+        </div>
+
+        <!-- Tabla Resumen de Cuentas y Privilegios Oficiales -->
+        <div style="background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 12px; padding: 16px; margin-bottom: 16px;">
+          <h4 style="color: #fff; margin-top: 0; margin-bottom: 12px; font-size: 14px; display: flex; align-items: center; gap: 8px;">
+            <span>👥</span> Cuentas Oficiales y Jerarquía de la Sala
+          </h4>
+          <div style="overflow-x: auto;">
+            <table style="width: 100%; border-collapse: collapse; font-size: 12.5px; color: #cbd5e1;">
+              <thead>
+                <tr style="border-bottom: 1px solid rgba(255, 255, 255, 0.12); text-align: left;">
+                  <th style="padding: 8px 10px; color: var(--text-muted);">Usuario</th>
+                  <th style="padding: 8px 10px; color: var(--text-muted);">Rango</th>
+                  <th style="padding: 8px 10px; color: var(--text-muted);">Monedas</th>
+                  <th style="padding: 8px 10px; color: var(--text-muted);">Privilegios</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr style="border-bottom: 1px solid rgba(255, 255, 255, 0.06);">
+                  <td style="padding: 10px; font-weight: 700; color: #ffd700;">👑 DYR (David)</td>
+                  <td style="padding: 10px;"><span style="background: rgba(255, 215, 0, 0.2); color: #ffd700; padding: 2px 8px; border-radius: 6px; font-weight: 800; font-size: 11px;">CREADOR OFICIAL</span></td>
+                  <td style="padding: 10px; color: #00e676; font-weight: 700;">∞ Infinitas</td>
+                  <td style="padding: 10px;">Control total del escenario, silenciar todos, intercambio y moderación suprema</td>
+                </tr>
+                <tr style="border-bottom: 1px solid rgba(255, 255, 255, 0.06);">
+                  <td style="padding: 10px; font-weight: 700; color: #fe2c55;">💎 Rosa</td>
+                  <td style="padding: 10px;"><span style="background: rgba(254, 44, 85, 0.2); color: #fe2c55; padding: 2px 8px; border-radius: 6px; font-weight: 800; font-size: 11px;">VIP SUPREMA</span></td>
+                  <td style="padding: 10px; color: #00e676; font-weight: 700;">∞ Infinitas</td>
+                  <td style="padding: 10px;">Insignia VIP dorada, acceso preferente al escenario y regalos VIP</td>
+                </tr>
+                <tr>
+                  <td style="padding: 10px; color: #cbd5e1;">👤 Participantes Registrados</td>
+                  <td style="padding: 10px;"><span style="background: rgba(255, 255, 255, 0.08); color: #cbd5e1; padding: 2px 8px; border-radius: 6px; font-size: 11px;">USUARIO +18</span></td>
+                  <td style="padding: 10px; color: #ffd700;">500 de bienvenida</td>
+                  <td style="padding: 10px;">Subida con cámara/micro a los 15 asientos previa aprobación, chat en vivo y regalos</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Pie de Información y Soporte -->
+        <div style="background: rgba(255,255,255,0.04); border-radius: 10px; padding: 14px; font-size: 12px; color: #94a3b8; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+          <span>Versión Oficial: <strong>v1.4.0 (Build 45)</strong></span>
+          <span>Desarrollado y optimizado para la comunidad de <strong>Tok Tok Live (+18)</strong></span>
+        </div>
+      </div>
     </div>
   </div>
 

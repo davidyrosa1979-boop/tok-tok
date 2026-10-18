@@ -20,9 +20,35 @@ try {
 } catch (_) {}
 
 // Claves de almacenamiento local
+const STORAGE_KEY_AUTH_TOKEN = "toktok_auth_token_v1";
 const STORAGE_KEY_USERS = "toktok_registered_users_v1";
 const STORAGE_KEY_PROFILE = "toktok_local_profile_v2";
 const STORAGE_KEY_REGISTERED = "toktok_user_registered_v2";
+
+function getAuthToken() {
+  return localStorage.getItem(STORAGE_KEY_AUTH_TOKEN) || "";
+}
+
+// Interceptor universal de fetch para autenticación de seguridad en todas las peticiones
+const _originalFetch = window.fetch;
+window.fetch = function(resource, init = {}) {
+  const token = getAuthToken();
+  if (token) {
+    init = init || {};
+    init.headers = init.headers || {};
+    if (init.headers instanceof Headers) {
+      if (!init.headers.has("Authorization")) init.headers.set("Authorization", `Bearer ${token}`);
+      if (!init.headers.has("x-auth-token")) init.headers.set("x-auth-token", token);
+    } else if (Array.isArray(init.headers)) {
+      init.headers.push(["Authorization", `Bearer ${token}`]);
+      init.headers.push(["x-auth-token", token]);
+    } else {
+      if (!init.headers["Authorization"]) init.headers["Authorization"] = `Bearer ${token}`;
+      if (!init.headers["x-auth-token"]) init.headers["x-auth-token"] = token;
+    }
+  }
+  return _originalFetch(resource, init);
+};
 
 // Estado Global de la Aplicación
 const TokTokState = {
@@ -1279,6 +1305,11 @@ function hostMuteAllGuests() {
   TokTokState.guestsOnStage.forEach(g => g.micOn = false);
   renderVideoGrid();
   renderHostControlModal();
+  fetch("/api/stage/mute-all", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ roomId: TokTokState.roomId || "main" })
+  }).catch(() => {});
   addChatMessage("🛡️ Moderación", "🔇 El anfitrión ha silenciado los micrófonos de todos los invitados.");
 }
 
@@ -2891,9 +2922,34 @@ function setupEventListeners() {
   if (linkGoToReg) linkGoToReg.addEventListener("click", (e) => { e.preventDefault(); switchAuthTab("register"); });
   if (linkGoToLog) linkGoToLog.addEventListener("click", (e) => { e.preventDefault(); switchAuthTab("login"); });
 
-  // Formulario de Inicio de Sesión por Correo Electrónico
+  // Formulario de Inicio de Sesión por Correo Electrónico y Contraseña
   const loginForm = document.getElementById("loginForm");
   if (loginForm) {
+    // Configurar toggle de contraseña
+    const toggleLoginPassBtn = document.getElementById("toggleLoginPasswordBtn");
+    if (toggleLoginPassBtn) {
+      toggleLoginPassBtn.addEventListener("click", () => {
+        const passInp = document.getElementById("loginPasswordInput");
+        if (passInp) {
+          const isPass = passInp.type === "password";
+          passInp.type = isPass ? "text" : "password";
+          toggleLoginPassBtn.textContent = isPass ? "🙈" : "👁️";
+        }
+      });
+    }
+
+    const toggleRegPassBtn = document.getElementById("toggleRegPasswordBtn");
+    if (toggleRegPassBtn) {
+      toggleRegPassBtn.addEventListener("click", () => {
+        const passInp = document.getElementById("mandRegPassword");
+        if (passInp) {
+          const isPass = passInp.type === "password";
+          passInp.type = isPass ? "text" : "password";
+          toggleRegPassBtn.textContent = isPass ? "🙈" : "👁️";
+        }
+      });
+    }
+
     loginForm.addEventListener("submit", async (e) => {
       e.preventDefault();
       const loginError = document.getElementById("loginError");
@@ -2903,7 +2959,9 @@ function setupEventListeners() {
       }
 
       const emailInput = document.getElementById("loginEmailInput");
+      const passInput = document.getElementById("loginPasswordInput");
       const rawInput = emailInput ? emailInput.value.trim().toLowerCase() : "";
+      const rawPass = passInput ? passInput.value.trim() : "";
 
       if (!rawInput) {
         if (loginError) {
@@ -2913,13 +2971,21 @@ function setupEventListeners() {
         return;
       }
 
-      // REGLA ESTRICTA DE SEGURIDAD: Solo permitir correo electrónico personal, NUNCA nombre de usuario
       const isEmail = isValidEmail(rawInput);
       if (!isEmail) {
         if (loginError) {
-          loginError.textContent = "⚠️ Por motivos de seguridad y para evitar suplantaciones de identidad, NO se permite iniciar sesión con nombre de usuario (@). Debes introducir tu correo electrónico personal registrado (ej: nombre@correo.com).";
+          loginError.textContent = "⚠️ Debes introducir tu correo electrónico personal registrado (ej: nombre@correo.com).";
           loginError.style.display = "flex";
         }
+        return;
+      }
+
+      if (!rawPass) {
+        if (loginError) {
+          loginError.textContent = "⚠️ Debes introducir tu contraseña de seguridad.";
+          loginError.style.display = "flex";
+        }
+        if (passInput) passInput.focus();
         return;
       }
 
@@ -2929,16 +2995,29 @@ function setupEventListeners() {
         const res = await fetch("/api/auth/login", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email })
+          body: JSON.stringify({ email, password: rawPass })
         });
         const data = await res.json();
 
+        if (data.needPasswordSetup) {
+          if (loginError) {
+            loginError.textContent = `🔒 ${data.error || "Ingresa tu contraseña deseada para proteger tu cuenta."}`;
+            loginError.style.display = "flex";
+          }
+          if (passInput) passInput.focus();
+          return;
+        }
+
         if (!data.ok) {
           if (loginError) {
-            loginError.textContent = `❌ ${data.error || "No existe ninguna cuenta con este correo electrónico."}`;
+            loginError.textContent = `❌ ${data.error || "No fue posible iniciar sesión con estas credenciales."}`;
             loginError.style.display = "flex";
           }
           return;
+        }
+
+        if (data.token) {
+          localStorage.setItem("toktok_auth_token_v1", data.token);
         }
 
         const user = data.user;
@@ -2963,7 +3042,7 @@ function setupEventListeners() {
         setupLocalCamera();
 
         if (isCreator) {
-          alert(`👑 ¡Bienvenido DYR!\nHas iniciado sesión con éxito como Creador Oficial con Monedas Infinitas y control total.`);
+          alert(`👑 ¡Bienvenido DYR!\nHas iniciado sesión con éxito como Creador Oficial con sesión segura criptográfica.`);
         } else if (isVip) {
           alert(`🌸 ¡Bienvenida Rosa!\nHas iniciado sesión con éxito como Rosa y David con Monedas Infinitas 🪙.`);
         } else {
@@ -2972,7 +3051,7 @@ function setupEventListeners() {
       } catch (err) {
         console.error("Error en login:", err);
         if (loginError) {
-          loginError.textContent = "❌ Error de conexión al verificar el correo.";
+          loginError.textContent = "❌ Error de conexión al verificar credenciales.";
           loginError.style.display = "flex";
         }
       }
@@ -3184,6 +3263,12 @@ function setupEventListeners() {
       }
     });
   }
+
+  // Modal de Información del Sistema
+  const openInfoBtn = document.getElementById("openInfoModalBtn");
+  const closeInfoBtn = document.getElementById("closeInfoModalBtn");
+  if (openInfoBtn) openInfoBtn.addEventListener("click", () => openModal("infoModal"));
+  if (closeInfoBtn) closeInfoBtn.addEventListener("click", () => closeModal("infoModal"));
 
   // Modales de Normas y Panel del Anfitrión
   const openRulesBtn = document.getElementById("openRulesModalBtn");
@@ -4015,6 +4100,7 @@ function handleMandatoryRegistration(e) {
 
   const nameInput = document.getElementById("mandRegName");
   const emailInput = document.getElementById("mandRegEmail");
+  const passInput = document.getElementById("mandRegPassword");
   const handleInput = document.getElementById("mandRegHandle");
   const bioInput = document.getElementById("mandRegBio");
   const termsCheckbox = document.getElementById("mandRegTerms");
@@ -4022,6 +4108,7 @@ function handleMandatoryRegistration(e) {
 
   const name = nameInput ? nameInput.value.trim() : "";
   const email = emailInput ? emailInput.value.trim() : "";
+  const password = passInput ? passInput.value.trim() : "";
   let handle = handleInput ? handleInput.value.trim().replace(/^@/, "") : "";
   const bio = bioInput ? bioInput.value.trim() : "";
 
@@ -4048,12 +4135,17 @@ function handleMandatoryRegistration(e) {
     return showError("El formato del correo electrónico NO es válido. Debe ser una dirección real con dominio (ejemplo: usuario@correo.com o tunombre@dominio.es).");
   }
 
-  // 3. Validar handle
+  // 3. Validar contraseña
+  if (!password || password.length < 6) {
+    return showError("La contraseña debe tener al menos 6 caracteres.");
+  }
+
+  // 4. Validar handle
   if (!handle || handle.length < 2) {
     return showError("Debes indicar un nombre de usuario (@) de al menos 2 caracteres.");
   }
 
-  // 4. Filtro estricto contra palabras soeces o insultos
+  // 5. Filtro estricto contra palabras soeces o insultos
   if (containsProfanity(name) || containsProfanity(handle) || containsProfanity(email) || containsProfanity(bio)) {
     return showError("🚫 REGISTRO DENEGADO: Se detectó lenguaje soez o insultos en tus datos. Las normas de la comunidad prohíben totalmente palabras vulgares.");
   }
@@ -4063,7 +4155,7 @@ function handleMandatoryRegistration(e) {
     return showError("El nombre y usuario 'DYR' están reservados exclusivamente para el Creador Oficial.");
   }
 
-  // 5. Validar aceptación de términos
+  // 6. Validar aceptación de términos
   if (!termsCheckbox || !termsCheckbox.checked) {
     return showError("Debes marcar la casilla aceptando las normas de la comunidad y certificando que tu correo es válido.");
   }
@@ -4080,6 +4172,7 @@ function handleMandatoryRegistration(e) {
     name: name,
     handle: handle,
     email: email.toLowerCase().trim(),
+    password: password,
     bio: bio || "Usuario registrado en TokRoom 🌟",
     avatarBg: selectedColor
   };
@@ -4104,9 +4197,10 @@ function handleMandatoryRegistration(e) {
       name: payload.name,
       handle: payload.handle,
       email: payload.email,
+      password: payload.password,
       bio: payload.bio,
       avatarBg: payload.avatarBg,
-      pinCode: data.isYahoo ? "777777" : "",
+      pinCode: "",
       timestamp: Date.now()
     };
 
@@ -4201,6 +4295,7 @@ function handleVerificationCodeSubmit(e) {
     body: JSON.stringify({
       email: pendingVerificationState.email,
       code: enteredCode,
+      password: pendingVerificationState.password,
       name: pendingVerificationState.name,
       handle: pendingVerificationState.handle,
       bio: pendingVerificationState.bio,
@@ -4220,6 +4315,10 @@ function handleVerificationCodeSubmit(e) {
         errorBox.style.display = "flex";
       }
       return;
+    }
+
+    if (data.token) {
+      localStorage.setItem("toktok_auth_token_v1", data.token);
     }
 
     // Código validado exitosamente en el servidor: activar perfil local
@@ -4478,7 +4577,8 @@ function connectWebSocket() {
   try {
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
     const currentRoomId = TokTokState.roomId || "main";
-    const wsUrl = `${proto}//${window.location.host}/?room=${encodeURIComponent(currentRoomId)}`;
+    const token = getAuthToken();
+    const wsUrl = `${proto}//${window.location.host}/?room=${encodeURIComponent(currentRoomId)}${token ? `&token=${encodeURIComponent(token)}` : ''}`;
     const ws = new WebSocket(wsUrl);
     realtimeSocket = ws;
 
@@ -4538,7 +4638,8 @@ function initSseFallback() {
   try {
     if (sseSource) sseSource.close();
     const currentRoomId = TokTokState.roomId || "main";
-    sseSource = new EventSource(`/api/events?room=${encodeURIComponent(currentRoomId)}`);
+    const token = getAuthToken();
+    sseSource = new EventSource(`/api/events?room=${encodeURIComponent(currentRoomId)}${token ? `&token=${encodeURIComponent(token)}` : ''}`);
 
     sseSource.addEventListener("chat_message", (e) => {
       try {
@@ -4659,6 +4760,24 @@ function handleRealtimeEvent(type, data) {
     }
   } else if (type === "stage_update") {
     if (data.stageSeats) syncStageSeats(data.stageSeats);
+  } else if (type === "stage_mute_all") {
+    const amIGuest = TokTokState.guestsOnStage.some(g => g && g.id === TokTokState.localUser.id);
+    if (amIGuest && !TokTokState.localUser.isHost) {
+      if (liveAudioSource && liveAudioSource.mediaStream) {
+        try { liveAudioSource.mediaStream.getAudioTracks().forEach(t => t.enabled = false); } catch (_) {}
+      }
+      if (TokTokState.localUser.mediaStream) {
+        try { TokTokState.localUser.mediaStream.getAudioTracks().forEach(t => t.enabled = false); } catch (_) {}
+      }
+      TokTokState.localUser.micOn = false;
+      const toggleMicBtn = document.getElementById("toggleMicBtn");
+      if (toggleMicBtn) {
+        toggleMicBtn.classList.add("active-off");
+        const micIcon = document.getElementById("micIcon");
+        if (micIcon) micIcon.textContent = "🔇";
+      }
+      alert("🔇 El anfitrión ha silenciado los micrófonos de todos los participantes en el escenario.");
+    }
   } else if (type === "presence_update") {
     if (data.onlineUsers) syncOnlineUsers(data.onlineUsers);
   } else if (type === "stage_invite") {

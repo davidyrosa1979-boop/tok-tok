@@ -1,9 +1,9 @@
 {
-  "currentWebVersion": "43",
-  "minWebVersion": "43",
-  "currentApkVersion": "1.3.0",
-  "minApkVersion": "1.3.0",
+  "currentWebVersion": "45",
+  "minWebVersion": "45",
+  "currentApkVersion": "1.4.0",
+  "minApkVersion": "1.4.0",
   "apkDownloadUrl": "/toktok.apk",
   "forceReloadAll": false,
-  "releaseNotes": "Comprobación de versión automática y actualización forzosa activa."
+  "releaseNotes": "Tok Tok v1.4.0 - Actualización de seguridad criptográfica con contraseñas scrypt, tokens seguros de 32 bytes, protección de bases de datos, panel de información en vivo y botón Silenciar a Todos los invitados."
 }
