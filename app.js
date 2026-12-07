@@ -6536,3 +6536,1003 @@ if (document.readyState === "loading") {
 } else {
   initTokTokApp();
 }
+
+ * ===================================================================
+ * TOK TOK - APLICACIÓN DE SALAS EN VIVO CON USUARIOS REGISTRADOS
+ * Soporte para hasta 16 participantes (1 Anfitrión + 15 Invitados)
+ * ===================================================================
+ */
+
+// Versión Web y Detección de Versión de APK
+const CLIENT_WEB_VERSION = "46";
+let CURRENT_APK_VERSION = null;
+try {
+  const _urlParams = new URLSearchParams(window.location.search);
+  const _paramApk = _urlParams.get("apk_version") || _urlParams.get("apkVersion");
+  if (_paramApk) {
+    localStorage.setItem("toktok_installed_apk_version", _paramApk);
+    CURRENT_APK_VERSION = _paramApk;
+  } else {
+    CURRENT_APK_VERSION = localStorage.getItem("toktok_installed_apk_version") || null;
+  }
+} catch (_) {}
+
+// Claves de almacenamiento local
+const STORAGE_KEY_AUTH_TOKEN = "toktok_auth_token_v1";
+const STORAGE_KEY_USERS = "toktok_registered_users_v1";
+const STORAGE_KEY_PROFILE = "toktok_local_profile_v2";
+const STORAGE_KEY_REGISTERED = "toktok_user_registered_v2";
+
+function getAuthToken() {
+  return localStorage.getItem(STORAGE_KEY_AUTH_TOKEN) || "";
+}
+
+// Interceptor universal de fetch para autenticación de seguridad en todas las peticiones
+const _originalFetch = window.fetch;
+window.fetch = function(resource, init = {}) {
+  const token = getAuthToken();
+  if (token) {
+    init = init || {};
+    init.headers = init.headers || {};
+    if (init.headers instanceof Headers) {
+      if (!init.headers.has("Authorization")) init.headers.set("Authorization", `Bearer ${token}`);
+      if (!init.headers.has("x-auth-token")) init.headers.set("x-auth-token", token);
+    } else if (Array.isArray(init.headers)) {
+      init.headers.push(["Authorization", `Bearer ${token}`]);
+      init.headers.push(["x-auth-token", token]);
+    } else {
+      if (!init.headers["Authorization"]) init.headers["Authorization"] = `Bearer ${token}`;
+      if (!init.headers["x-auth-token"]) init.headers["x-auth-token"] = token;
+    }
+  }
+  return _originalFetch(resource, init);
+};
+
+// Estado Global de la Aplicación
+const TokTokState = {
+  room: {
+    title: "Sala de TokRoom • DYR (Creador Oficial) en Vivo",
+    viewers: 1240,
+    diamonds: 14850,
+    likes: 14200,
+    userCoins: 999999999,
+    maxGuestSeats: 15, // 15 asientos de invitados (+ 1 anfitrión = 16 asientos máx)
+    isJoinedRoom: false
+  },
+  roomId: (new URLSearchParams(window.location.search).get("room") || new URLSearchParams(window.location.search).get("roomId") || "main").toLowerCase().trim(),
+  roomName: (new URLSearchParams(window.location.search).get("room") || new URLSearchParams(window.location.search).get("roomId") || "main").toLowerCase().trim() === "main" ? "Sala Oficial DYR" : `Sala ${new URLSearchParams(window.location.search).get("room") || new URLSearchParams(window.location.search).get("roomId")}`,
+  localUser: {
+    id: null,
+    name: "Invitado",
+    handle: "invitado",
+    email: "",
+    avatarBg: "#fe2c55",
+    isHost: false,
+    isCreator: false,
+    hasInfiniteCoins: false,
+    cameraOn: true,
+    micOn: true,
+    isSpeaking: false,
+    activeFilter: "none",
+    mediaStream: null,
+    audioContext: null,
+    analyser: null
+  },
+  // INVITADOS EN ESCENARIO (Inicia completamente vacío: 0 invitados)
+  guestsOnStage: [],
+  stageSeats: new Array(16).fill(null),
+  movingFromSeatIndex: null, // Asiento origen seleccionado para mover (Solo Host)
+  
+  // Base de datos de Usuarios Registrados
+  registeredUsers: [],
+
+  // Peticiones de Live pendientes
+  pendingRequests: [],
+
+  // Panel de Moderación y Normas del Anfitrión
+  moderation: {
+    isRoomLocked: false,
+    isChatMuted: false,
+    bannedUserIds: [],
+    moderators: []
+  },
+
+  // Catálogo de Regalos Interactivos TokRoom
+  gifts: [
+    { id: "rose", name: "Rosa Tok", icon: "🌹", cost: 1, soundType: "pop" },
+    { id: "heart_me", name: "Corazón Me", icon: "💖", cost: 10, soundType: "chime" },
+    { id: "glove", name: "Manopla Batalla", icon: "🥊", cost: 25, soundType: "pop" },
+    { id: "fire", name: "Fuego Pro", icon: "🔥", cost: 50, soundType: "fanfare" },
+    { id: "disco", name: "Bola Disco", icon: "🪩", cost: 199, soundType: "disco" },
+    { id: "rocket", name: "Cohete VIP", icon: "🚀", cost: 599, soundType: "rocket" },
+    { id: "galaxy", name: "Galaxia TokTok", icon: "🌌", cost: 1000, soundType: "magic" },
+    { id: "lion", name: "León Imperial", icon: "🦁", cost: 2999, soundType: "roar" },
+    { id: "crown", name: "Corona Diamante", icon: "👑", cost: 5000, soundType: "fanfare" }
+  ],
+  giftComboCount: 0,
+  lastGiftTime: 0
+};
+
+// ===================================================================
+// INTERCEPTOR GLOBAL HTTP FETCH PARA MULTI-SALA
+// ===================================================================
+const originalFetch = window.fetch;
+window.fetch = function(input, init) {
+  try {
+    const roomId = (TokTokState && TokTokState.roomId) ? TokTokState.roomId : "main";
+    if (typeof input === "string" && input.startsWith("/api/")) {
+      if (!input.includes("roomId=")) {
+        input += (input.includes("?") ? "&" : "?") + `roomId=${encodeURIComponent(roomId)}`;
+      }
+      if (init && init.body && typeof init.body === "string") {
+        try {
+          const parsed = JSON.parse(init.body);
+          if (parsed && typeof parsed === "object" && !parsed.roomId) {
+            parsed.roomId = roomId;
+            init.body = JSON.stringify(parsed);
+          }
+        } catch (_) {}
+      }
+    }
+  } catch (_) {}
+  return originalFetch.apply(this, arguments);
+};
+
+// ===================================================================
+// SISTEMA DE FILTRO DE PALABRAS SOECES / NORMAS DE LA COMUNIDAD
+// ===================================================================
+const PROFANITY_LIST = [
+  "puta", "puto", "mierda", "cabron", "cabrona", "gilipollas", "coño", "joder", "polla", "poya",
+  "pendejo", "pendeja", "maricon", "maricona", "hdp", "zorra", "zorro", "imbecil", "estupido",
+  "estupida", "tarado", "tarada", "bastardo", "malparido", "verga", "culiao", "mamahuevo", "conchetumadre",
+  "fuck", "shit", "bitch", "asshole", "cunt", "dick", "faggot", "whore", "bastard"
+];
+
+function containsProfanity(text) {
+  if (!text) return false;
+  const clean = text.toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[@#$_-]/g, "");
+
+  return PROFANITY_LIST.some(badWord => {
+    // Coincidencia exacta o dentro de palabras
+    return clean.includes(badWord);
+  });
+}
+
+function isValidEmail(email) {
+  if (!email || typeof email !== "string") return false;
+  const trimmed = email.trim();
+  const emailRegex = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/;
+  return emailRegex.test(trimmed);
+}
+
+function isUserRegistered() {
+  return localStorage.getItem(STORAGE_KEY_REGISTERED) === "true";
+}
+
+// Helper: Determinar si un usuario es VIP con Monedas Infinitas (David Creador y Rosa su mujer)
+function isVipInfiniteUser(user) {
+  if (!user) return false;
+  const email = (user.email || "").toLowerCase().trim();
+
+  // David / DYR (Creador Oficial) - EXCLUSIVO por correo oficial
+  if (email === "davidyrosa1979@gmail.com") {
+    return true;
+  }
+
+  // Rosa / Rosa y David (Mujer de David - VIP Oficial)
+  if (
+    email === "rosa@tokroom.live" ||
+    email.includes("rosa") ||
+    (user.role === "vip" && (user.name || "").toLowerCase().includes("rosa"))
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+// Helper: Comprobar si un usuario está dentro del escenario (Host o en uno de los 15 asientos de invitados)
+function isUserOnStage(userId = TokTokState.localUser.id) {
+  if (!userId) return false;
+  const cleanId = String(userId).toLowerCase().trim();
+
+  // 1. El Anfitrión de la sala siempre está en el Asiento 0
+  if (TokTokState.stageSeats && TokTokState.stageSeats[0]) {
+    const hostSeat = TokTokState.stageSeats[0];
+    if (hostSeat.id === userId || (hostSeat.handle && hostSeat.handle.toLowerCase().replace('@','') === cleanId.replace('@',''))) {
+      return true;
+    }
+  }
+  if (userId === TokTokState.localUser.id && TokTokState.localUser.isHost) {
+    return true;
+  }
+  if (TokTokState.roomId === "main" && (cleanId === "user_dyr_creator" || cleanId === "dyr")) {
+    return true;
+  }
+
+  // 2. Cualquier invitado está en el escenario ÚNICAMENTE si está en la lista de invitados aceptados
+  if (TokTokState.guestsOnStage && TokTokState.guestsOnStage.length > 0) {
+    const found = TokTokState.guestsOnStage.some(g => {
+      if (!g) return false;
+      const gId = String(g.id || "").toLowerCase().trim();
+      const gHandle = String(g.handle || "").toLowerCase().replace('@', '').trim();
+      const target = cleanId.replace('@', '');
+      return gId === target || (gHandle && gHandle === target);
+    });
+    if (found) return true;
+  }
+
+  return false;
+}
+
+// ===================================================================
+// GESTIÓN DE USUARIOS REGISTRADOS EN TOK TOK (+18) (SOLO USUARIOS REALES)
+// ===================================================================
+const INITIAL_REGISTERED_USERS = [];
+
+function loadRegisteredUsers() {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY_USERS);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      // Eliminar definitivamente todos los bots simulados antiguos
+      TokTokState.registeredUsers = Array.isArray(parsed) 
+        ? parsed.filter(u => u && u.id && !u.id.startsWith("u_")) 
+        : [];
+      TokTokState.registeredUsers.forEach(u => { delete u.email; });
+    } else {
+      TokTokState.registeredUsers = [];
+    }
+  } catch (e) {
+    TokTokState.registeredUsers = [];
+  }
+
+  // Sincronizar usuarios reales con el servidor (PROTECCIÓN RGPD: nunca almacenar correos de otros)
+  fetch("/api/users")
+    .then(r => r.json())
+    .then(data => {
+      if (data && data.ok && Array.isArray(data.users)) {
+        const map = new Map();
+        data.users.forEach(u => {
+          delete u.email;
+          map.set(u.id || u.handle, u);
+        });
+        TokTokState.registeredUsers.forEach(u => {
+          delete u.email;
+          const key = u.id || u.handle;
+          if (!map.has(key)) map.set(key, u);
+        });
+        TokTokState.registeredUsers = Array.from(map.values());
+        saveRegisteredUsers();
+        renderRegisteredUsersDirectory();
+      }
+    })
+    .catch(() => {});
+
+  saveRegisteredUsers();
+}
+
+function saveRegisteredUsers() {
+  try {
+    localStorage.setItem(STORAGE_KEY_USERS, JSON.stringify(TokTokState.registeredUsers));
+  } catch (e) {
+    console.error("Error guardando usuarios registrados:", e);
+  }
+}
+
+function loadLocalProfile() {
+  try {
+    const urlParams = new URLSearchParams(window.location.search);
+    const forceCreator = urlParams.get("creator") === "1" || urlParams.get("creator") === "true";
+    const isLocalhost = window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
+
+    const saved = localStorage.getItem(STORAGE_KEY_PROFILE);
+    if (saved) {
+      const data = JSON.parse(saved);
+      // REGLA ESTRICTA DE SEGURIDAD: Solo el correo oficial verificado es Creador
+      const isCreator = (data.email && data.email.toLowerCase().trim() === "davidyrosa1979@gmail.com");
+      const isVip = isCreator || isVipInfiniteUser(data);
+      const isRosa = !isCreator && isVip;
+      const myRooms = JSON.parse(localStorage.getItem("toktok_my_created_rooms") || "[]");
+      const isCustomRoomHost = (TokTokState.roomId !== "main") && (myRooms.includes(TokTokState.roomId) || urlParams.get("host") === "1");
+
+      TokTokState.localUser.id = isCreator ? "user_dyr_creator" : (isRosa ? "user_rosa_guest" : (data.id || `user_${Date.now()}`));
+      TokTokState.localUser.name = isCreator ? "DYR" : (isRosa ? "Rosa y David" : (data.name || "Invitado"));
+      TokTokState.localUser.handle = isCreator ? "dyr" : (isRosa ? "rosaydavid" : (data.handle || "invitado"));
+      TokTokState.localUser.email = isCreator ? "davidyrosa1979@gmail.com" : (data.email || "");
+      TokTokState.localUser.avatarBg = data.avatarBg || (isCreator ? "linear-gradient(135deg, #ffd700 0%, #ff8c00 100%)" : "#fe2c55");
+      TokTokState.localUser.isHost = isCreator || isCustomRoomHost;
+      TokTokState.localUser.isCreator = isCreator || isCustomRoomHost;
+      TokTokState.localUser.hasInfiniteCoins = isVip;
+
+      if (isVip) {
+        TokTokState.room.userCoins = 999999999;
+      } else {
+        const savedCoins = localStorage.getItem("toktok_user_coins");
+        TokTokState.room.userCoins = savedCoins ? parseInt(savedCoins, 10) : 1000;
+      }
+    } else {
+      // Sin sesión iniciada: Inicializar como visitante no autenticado (requiere Iniciar Sesión o Registrarse)
+      const guestId = `user_${Date.now()}`;
+      TokTokState.localUser.id = guestId;
+      TokTokState.localUser.name = "Invitado";
+      TokTokState.localUser.handle = `invitado_${guestId.slice(-4)}`;
+      TokTokState.localUser.email = "";
+      TokTokState.localUser.isHost = false;
+      TokTokState.localUser.isCreator = false;
+      TokTokState.localUser.hasInfiniteCoins = false;
+      TokTokState.room.userCoins = 1000; // 1,000 monedas estándar
+    }
+  } catch (e) {
+    console.error("Error en loadLocalProfile:", e);
+  }
+
+  updateProfileHeaderUI();
+  updateCoinsDisplay();
+  updateModeratorAccessUI();
+}
+
+function saveLocalProfile(name, handle, email) {
+  TokTokState.localUser.name = name;
+  TokTokState.localUser.handle = handle.startsWith("@") ? handle.substring(1) : handle;
+  if (email) TokTokState.localUser.email = email;
+
+  const isCreator = (email && email.toLowerCase().trim() === "davidyrosa1979@gmail.com");
+  const isVip = isCreator || isVipInfiniteUser({ name, handle, email });
+  TokTokState.localUser.isCreator = isCreator;
+  TokTokState.localUser.hasInfiniteCoins = isVip;
+  TokTokState.localUser.isHost = isCreator;
+
+  if (isVip) {
+    TokTokState.room.userCoins = 999999999;
+  } else {
+    if (!localStorage.getItem("toktok_user_coins")) {
+      TokTokState.room.userCoins = 1000;
+      localStorage.setItem("toktok_user_coins", "1000");
+    }
+  }
+
+  localStorage.setItem(STORAGE_KEY_PROFILE, JSON.stringify({
+    id: TokTokState.localUser.id,
+    name: TokTokState.localUser.name,
+    handle: TokTokState.localUser.handle,
+    email: TokTokState.localUser.email,
+    avatarBg: TokTokState.localUser.avatarBg,
+    isHost: TokTokState.localUser.isHost,
+    isCreator: TokTokState.localUser.isCreator,
+    hasInfiniteCoins: TokTokState.localUser.hasInfiniteCoins
+  }));
+  updateProfileHeaderUI();
+  updateCoinsDisplay();
+  renderVideoGrid();
+}
+
+function updateProfileHeaderUI() {
+  const nameEl = document.getElementById("headerProfileName");
+  const modalName = document.getElementById("profileModalDisplayName");
+  const modalHandle = document.getElementById("profileModalHandle");
+  const modalEmail = document.getElementById("profileModalEmail");
+  const modalAvatar = document.getElementById("profileModalAvatar");
+  const inputName = document.getElementById("profileNameInput");
+  const inputHandle = document.getElementById("profileHandleInput");
+  const creatorPill = document.getElementById("headerCreatorPill");
+  const roleBadge = document.getElementById("profileModalRoleBadge");
+
+  const isCreator = TokTokState.localUser.isCreator || TokTokState.localUser.email === "davidyrosa1979@gmail.com";
+
+  if (nameEl) {
+    nameEl.textContent = isCreator ? `${TokTokState.localUser.name} (👑 Creador)` : TokTokState.localUser.name;
+  }
+  if (creatorPill) {
+    creatorPill.style.display = isCreator ? "inline-flex" : "none";
+  }
+  if (roleBadge) {
+    roleBadge.textContent = isCreator ? "👑 CREADOR OFICIAL" : "Anfitrión de la Sala";
+    roleBadge.className = isCreator ? "badge-role-creator" : "badge-role";
+  }
+
+  if (modalName) modalName.textContent = TokTokState.localUser.name;
+  if (modalHandle) modalHandle.textContent = `@${TokTokState.localUser.handle}`;
+  if (modalEmail) modalEmail.textContent = "🔒 Correo Protegido y Cifrado (RGPD)";
+  if (inputName) inputName.value = TokTokState.localUser.name;
+  if (inputHandle) inputHandle.value = TokTokState.localUser.handle;
+  if (modalAvatar) {
+    modalAvatar.textContent = isCreator ? "👑" : (TokTokState.localUser.name || "TÚ").substring(0, 2).toUpperCase();
+    if (isCreator) {
+      modalAvatar.style.background = "linear-gradient(135deg, #ffd700 0%, #ff8c00 100%)";
+      modalAvatar.style.color = "#000";
+    }
+  }
+}
+
+// ===================================================================
+// MOTOR DE AUDIO SINTETIZADO (Web Audio API)
+// ===================================================================
+let audioCtx = null;
+function getAudioContext() {
+  if (!audioCtx) {
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (AudioContextClass) {
+      audioCtx = new AudioContextClass();
+      if (audioCtx.onstatechange !== undefined) {
+        audioCtx.onstatechange = () => {
+          if (audioCtx && audioCtx.state === 'running') {
+            const p = document.getElementById("mobileAudioPrompt");
+            if (p) p.remove();
+          }
+        };
+      }
+    }
+  }
+  if (audioCtx && audioCtx.state === 'suspended') {
+    audioCtx.resume().catch(() => {});
+  }
+  return audioCtx;
+}
+
+function unlockAudioContexts() {
+  const ctx = getAudioContext();
+  if (ctx && ctx.state === 'suspended') {
+    ctx.resume().catch(() => {});
+  }
+  const prompt = document.getElementById("mobileAudioPrompt");
+  if (prompt) prompt.remove();
+  const audio = document.getElementById("tokLiveRemoteAudio");
+  if (audio && audio.paused && audio.srcObject) {
+    audio.play().catch(() => {});
+  }
+}
+
+// Desbloquear motor de audio con cualquier interacción en pantalla móvil (iOS Safari, Android)
+window.addEventListener("click", unlockAudioContexts, { passive: true });
+window.addEventListener("touchstart", unlockAudioContexts, { passive: true });
+window.addEventListener("touchend", unlockAudioContexts, { passive: true });
+
+function playSoundFx(type) {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+
+    if (type === 'heart' || type === 'pop') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(420, now);
+      osc.frequency.exponentialRampToValueAtTime(840, now + 0.08);
+      gain.gain.setValueAtTime(0.12, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+      osc.start(now);
+      osc.stop(now + 0.08);
+    } else if (type === 'chime' || type === 'join') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(523.25, now);
+      osc.frequency.setValueAtTime(783.99, now + 0.1);
+      gain.gain.setValueAtTime(0.2, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+      osc.start(now);
+      osc.stop(now + 0.35);
+    } else if (type === 'fanfare' || type === 'magic' || type === 'roar') {
+      const notes = [523.25, 659.25, 783.99, 1046.50];
+      notes.forEach((freq, idx) => {
+        const o = ctx.createOscillator();
+        const g = ctx.createGain();
+        o.type = 'sawtooth';
+        o.frequency.value = freq;
+        g.gain.setValueAtTime(0.14, now + (idx * 0.08));
+        g.gain.exponentialRampToValueAtTime(0.001, now + (idx * 0.08) + 0.3);
+        o.connect(g);
+        g.connect(ctx.destination);
+        o.start(now + (idx * 0.08));
+        o.stop(now + (idx * 0.08) + 0.3);
+      });
+    }
+  } catch (err) {
+    console.warn("Audio FX no disponible:", err);
+  }
+}
+
+// ===================================================================
+// INICIALIZACIÓN DE LA CÁMARA LOCAL & DISPOSITIVOS
+// ===================================================================
+async function setupLocalCamera() {
+  if (TokTokState.localUser.mediaStream && TokTokState.localUser.mediaStream.active) {
+    bindLocalStreamToVideoElements();
+    startLocalCameraFrameRelay();
+    startLiveAudioCapture(TokTokState.localUser.mediaStream);
+    return TokTokState.localUser.mediaStream;
+  }
+
+  try {
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      let stream = null;
+      try {
+        // Intento 1: Cámara frontal móvil con audio con cancelación de eco y supresión de ruido
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
+          audio: {
+            echoCancellation: { ideal: true },
+            noiseSuppression: { ideal: true },
+            autoGainControl: { ideal: true },
+            channelCount: 1
+          }
+        });
+      } catch (err1) {
+        console.warn("Reintentando cámara con constraints estándar:", err1);
+        try {
+          // Intento 2: Estándar video + audio optimizado
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: true,
+            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+          });
+        } catch (err2) {
+          console.warn("Reintentando solo video:", err2);
+          // Intento 3: Solo video si hay conflicto de audio en Safari
+          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        }
+      }
+
+      if (stream) {
+        TokTokState.localUser.mediaStream = stream;
+        bindLocalStreamToVideoElements();
+        setupLocalAudioDetection(stream);
+
+        // Si ya hay conexiones WebRTC activas, sincronizar las pistas
+        for (const [peerId, pc] of rtcPeerConnections.entries()) {
+          stream.getTracks().forEach(track => {
+            const senders = pc.getSenders();
+            const sender = senders.find(s => s.track && s.track.kind === track.kind);
+            if (sender) {
+              sender.replaceTrack(track).catch(() => {});
+            } else {
+              try { pc.addTrack(track, stream); } catch (_) {}
+            }
+          });
+        }
+        startLocalCameraFrameRelay();
+        startLiveAudioCapture(stream);
+        return stream;
+      }
+    }
+  } catch (err) {
+    console.warn("Acceso a cámara física no concedido o no disponible:", err);
+  }
+
+  const localCanvasElem = document.getElementById("localUserCanvas");
+  if (localCanvasElem) renderSimulatedLocalCamera(localCanvasElem);
+}
+
+function bindLocalStreamToVideoElements() {
+  const stream = TokTokState.localUser.mediaStream;
+  if (!stream) return;
+
+  // Asiento 0 (Anfitrión Local)
+  if (TokTokState.localUser.isHost) {
+    const localVideoElem = document.getElementById("localUserVideo");
+    if (localVideoElem) {
+      if (localVideoElem.srcObject !== stream) {
+        localVideoElem.srcObject = stream;
+      }
+      localVideoElem.muted = true;
+      localVideoElem.playsInline = true;
+      localVideoElem.setAttribute("playsinline", "");
+      localVideoElem.setAttribute("webkit-playsinline", "");
+      localVideoElem.style.display = TokTokState.localUser.cameraOn ? "block" : "none";
+      localVideoElem.play().catch(() => {});
+    }
+    const localCanvasElem = document.getElementById("localUserCanvas");
+    if (localCanvasElem) localCanvasElem.style.display = "none";
+  }
+
+  // Si el usuario local está en algún asiento de invitado (asientos 1 al 15)
+  for (let i = 1; i <= TokTokState.room.maxGuestSeats; i++) {
+    const localGuestVid = document.getElementById(`localGuestVideo-${i}`);
+    if (localGuestVid) {
+      if (localGuestVid.srcObject !== stream) {
+        localGuestVid.srcObject = stream;
+      }
+      localGuestVid.muted = true;
+      localGuestVid.playsInline = true;
+      localGuestVid.setAttribute("playsinline", "");
+      localGuestVid.setAttribute("webkit-playsinline", "");
+      localGuestVid.style.display = TokTokState.localUser.cameraOn ? "block" : "none";
+      localGuestVid.play().catch(() => {});
+    }
+  }
+}
+
+function setupLocalAudioDetection(stream) {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    const source = ctx.createMediaStreamSource(stream);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 256;
+    source.connect(analyser);
+
+    TokTokState.localUser.analyser = analyser;
+    const bufferLength = analyser.frequencyBinCount;
+    const dataArray = new Uint8Array(bufferLength);
+
+    function checkAudio() {
+      if (TokTokState.localUser.micOn && analyser) {
+        analyser.getByteFrequencyData(dataArray);
+        let sum = 0;
+        for (let i = 0; i < bufferLength; i++) sum += dataArray[i];
+        const avg = sum / bufferLength;
+        const isSpeaking = avg > 20;
+        setSlotSpeaking("seat-0", isSpeaking);
+      } else {
+        setSlotSpeaking("seat-0", false);
+      }
+      requestAnimationFrame(checkAudio);
+    }
+    checkAudio();
+  } catch (err) {
+    console.warn("No se pudo iniciar el detector de voz local:", err);
+  }
+}
+
+function renderSimulatedLocalCamera(canvas) {
+  if (!canvas || typeof canvas.getContext !== "function") return;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  let frame = 0;
+
+  function drawSimulatedCamera() {
+    frame++;
+    const width = canvas.width = 320;
+    const height = canvas.height = 200;
+
+    const grad = ctx.createRadialGradient(width/2, height/2, 20, width/2, height/2, 160);
+    grad.addColorStop(0, "#252b45");
+    grad.addColorStop(1, "#121420");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, width, height);
+
+    const breathe = Math.sin(frame * 0.05) * 4;
+    
+    ctx.fillStyle = "#333a56";
+    ctx.beginPath();
+    ctx.ellipse(width/2, height + 10, 80, 50 + breathe, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#ffb088";
+    ctx.beginPath();
+    ctx.arc(width/2, height/2 - 10 + (breathe * 0.5), 36, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#1e1e2d";
+    ctx.beginPath();
+    ctx.arc(width/2, height/2 - 22 + (breathe * 0.5), 38, Math.PI, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "rgba(255, 255, 255, 0.45)";
+    ctx.font = "bold 10px 'Plus Jakarta Sans', sans-serif";
+    ctx.fillText("TOK TOK • ANFITRIÓN LIVE", 12, 22);
+
+    requestAnimationFrame(drawSimulatedCamera);
+  }
+  drawSimulatedCamera();
+}
+
+// ===================================================================
+// GESTIÓN DE SALIDA VOLUNTARIA DEL ESCENARIO
+// ===================================================================
+function updateDockLeaveStageVisibility() {
+  const leaveBtn = document.getElementById("dockLeaveStageBtn");
+  if (!leaveBtn) return;
+  const isGuestOnStage = TokTokState.guestsOnStage.some(g => g && g.id === TokTokState.localUser.id);
+  leaveBtn.style.display = isGuestOnStage ? "inline-flex" : "none";
+}
+
+function leaveStage() {
+  if (!confirm("¿Deseas bajarte del escenario y volver a ser espectador?")) return;
+
+  // 1. Detener pistas de cámara y micrófono local
+  if (TokTokState.localUser.mediaStream) {
+    try {
+      TokTokState.localUser.mediaStream.getTracks().forEach(track => {
+        track.stop();
+      });
+    } catch (_) {}
+    TokTokState.localUser.mediaStream = null;
+  }
+  TokTokState.localUser.cameraOn = false;
+  TokTokState.localUser.micOn = false;
+
+  // Detener procesador de audio en vivo si estaba corriendo
+  if (liveAudioProcessor) {
+    try { liveAudioProcessor.disconnect(); } catch (_) {}
+    liveAudioProcessor = null;
+  }
+  if (liveAudioSource) {
+    try { liveAudioSource.disconnect(); } catch (_) {}
+    liveAudioSource = null;
+  }
+
+  // 2. Notificar al servidor vía POST y WebSocket
+  const leavePayload = {
+    userId: TokTokState.localUser.id,
+    handle: TokTokState.localUser.handle,
+    name: TokTokState.localUser.name
+  };
+
+  fetch("/api/stage/leave", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(leavePayload)
+  }).then(res => res.json()).then(data => {
+    if (data && data.stageSeats) {
+      syncStageSeats(data.stageSeats);
+    }
+  }).catch(() => {});
+
+  if (realtimeSocket && realtimeSocket.readyState === 1) {
+    try {
+      realtimeSocket.send(JSON.stringify({ type: "stage_leave", data: leavePayload }));
+    } catch (_) {}
+  }
+
+  // 3. Remover localmente del escenario
+  TokTokState.guestsOnStage = TokTokState.guestsOnStage.filter(g => g && g.id !== TokTokState.localUser.id);
+  renderVideoGrid();
+  updateDockLeaveStageVisibility();
+  playSoundFx('pop');
+  alert("Te has bajado del escenario con éxito. Ahora continúas en la sala como espectador.");
+}
+window.leaveStage = leaveStage;
+
+// ===================================================================
+// RENDERIZADO DEL ESCENARIO (1 HOST + HASTA 15 ASIENTOS DE INVITADOS)
+// ===================================================================
+// RENDERIZADO DEL ESCENARIO (HASTA 16 ASIENTOS DINÁMICOS Y REORDENABLES)
+// NO DESTRUYE ELEMENTOS <video> ACTIVOS PARA EVITAR QUE SE CONGELE LA CÁMARA
+// ===================================================================
+function renderVideoGrid() {
+  const gridContainer = document.getElementById("videoGrid");
+  if (!gridContainer) return;
+
+  // Si el usuario es el anfitrión y aún no tiene asiento asignado en stageSeats, colocarlo por defecto en el asiento 0
+  if (TokTokState.localUser.isHost) {
+    const isSeatedSomewhere = TokTokState.stageSeats.some(s => s && (
+      s.id === TokTokState.localUser.id || 
+      (s.email && TokTokState.localUser.email && s.email.toLowerCase().trim() === TokTokState.localUser.email.toLowerCase().trim()) ||
+      (s.handle && s.handle.toLowerCase().replace('@','') === (TokTokState.localUser.handle||'').toLowerCase().replace('@','')) ||
+      (s.isHost && TokTokState.localUser.isHost)
+    ));
+    if (!isSeatedSomewhere && !TokTokState.stageSeats[0]) {
+      TokTokState.stageSeats[0] = {
+        id: TokTokState.localUser.id,
+        name: TokTokState.localUser.name,
+        handle: TokTokState.localUser.handle,
+        email: TokTokState.localUser.email,
+        avatarBg: TokTokState.localUser.avatarBg,
+        isCreator: TokTokState.localUser.isCreator,
+        isHost: true,
+        cameraOn: TokTokState.localUser.cameraOn,
+        micOn: TokTokState.localUser.micOn,
+        seatIndex: 0
+      };
+    }
+  }
+
+  const isMovingActive = TokTokState.movingFromSeatIndex !== null;
+
+  // Renderizado dinámico de los 16 asientos (índices 0 al 15)
+  for (let i = 0; i <= TokTokState.room.maxGuestSeats; i++) {
+    let seatData = null;
+    if (TokTokState.stageSeats && TokTokState.stageSeats[i]) {
+      seatData = TokTokState.stageSeats[i];
+    } else if (TokTokState.guestsOnStage) {
+      seatData = TokTokState.guestsOnStage.find(g => g && g.seatIndex === i);
+    }
+
+    const seatSlot = document.getElementById(`seat-${i}`);
+
+    if (seatData) {
+      const isMe = (seatData.id === TokTokState.localUser.id) || (TokTokState.localUser.isHost && (seatData.isHost || seatData.isCreator));
+      const targetType = isMe ? "host" : "guest";
+      const currentGuestId = seatSlot ? seatSlot.dataset.guestId : null;
+      const currentType = seatSlot ? seatSlot.dataset.slotType : null;
+
+      if (!seatSlot || currentType !== targetType || currentGuestId !== seatData.id || seatSlot.dataset.movingMode !== String(isMovingActive)) {
+        let newSlot;
+        if (isMe) {
+          newSlot = createHostSeatElement(i);
+        } else {
+          newSlot = createOccupiedSeatElement(seatData, i);
+        }
+        newSlot.dataset.slotType = targetType;
+        if (seatSlot) {
+          gridContainer.replaceChild(newSlot, seatSlot);
+        } else {
+          gridContainer.appendChild(newSlot);
+        }
+      } else {
+        if (isMe) {
+          updateHostSeatElement(seatSlot);
+          attachSeatMovingAndDragControls(seatSlot, i, TokTokState.localUser.name || "DYR");
+        } else {
+          updateOccupiedSeatElement(seatSlot, seatData, i);
+        }
+      }
+    } else {
+      // Casilla vacía
+      const currentType = seatSlot ? seatSlot.dataset.slotType : null;
+      if (!seatSlot || currentType !== "empty" || seatSlot.dataset.movingMode !== String(isMovingActive)) {
+        const emptySlot = createEmptySeatElement(i);
+        emptySlot.dataset.slotType = "empty";
+        if (seatSlot) {
+          gridContainer.replaceChild(emptySlot, seatSlot);
+        } else {
+          gridContainer.appendChild(emptySlot);
+        }
+      } else {
+        attachSeatMovingAndDragControls(seatSlot, i, "Libre");
+      }
+    }
+  }
+
+  bindLocalStreamToVideoElements();
+  updateStageStatsUI();
+  renderStageGuestsListTab();
+  updateDockLeaveStageVisibility();
+}
+
+function createHostSeatElement(seatIndex = 0) {
+  const slot = document.createElement("div");
+  const isCreator = TokTokState.localUser.isCreator || TokTokState.localUser.email === "davidyrosa1979@gmail.com";
+  slot.className = `guest-slot is-host ${isCreator ? 'is-creator' : ''}`;
+  slot.id = `seat-${seatIndex}`;
+  slot.dataset.guestId = TokTokState.localUser.id;
+  slot.dataset.slotType = "host";
+  slot.dataset.movingMode = String(TokTokState.movingFromSeatIndex !== null);
+
+  if (TokTokState.localUser.isHost) {
+    // Si el usuario local es el Anfitrión, mostrar su cámara local
+    slot.innerHTML = `
+      <video id="localUserVideo" class="video-media-element" autoplay playsinline muted style="display:none; width: 100%; height: 100%; object-fit: cover;"></video>
+      <canvas id="localUserCanvas" class="video-media-element" width="320" height="200" style="display:none;"></canvas>
+      <div class="video-off-placeholder" id="localVideoOffHolder" style="display: ${TokTokState.localUser.cameraOn ? 'none' : 'flex'};">
+        <div class="avatar-disc" style="${isCreator ? 'background: linear-gradient(135deg, #ffd700, #ff8c00); box-shadow: 0 0 20px rgba(255, 215, 0, 0.5);' : ''}">
+          <div class="avatar-inner-img" style="${isCreator ? 'color: #000; font-weight: 900;' : ''}">${isCreator ? '👑' : 'TÚ'}</div>
+        </div>
+        <span style="font-size: 11px; color: ${isCreator ? '#ffd700' : 'var(--text-muted)'}; font-weight: 700;">${isCreator ? '👑 CREADOR OFICIAL' : 'Cámara Apagada'}</span>
+      </div>
+      <div class="slot-badge-bar">
+        <span class="slot-name-tag">
+          <span class="${isCreator ? 'creator-badge-chip' : 'host-badge-chip'}">${isCreator ? '👑 CREADOR' : 'ANFITRIÓN'}</span>
+          <strong style="${isCreator ? 'color: #ffd700;' : ''}">${TokTokState.localUser.name}</strong>
+        </span>
+        <div class="slot-status-icons">
+          <div class="mic-badge ${TokTokState.localUser.micOn ? '' : 'muted'}" id="localMicBadgeIcon">
+            ${TokTokState.localUser.micOn ? '🎙️' : '🔇'}
+          </div>
+        </div>
+      </div>
+    `;
+  } else {
+    // Si el usuario local es un Invitado (Rosa), ve la cámara remota del Anfitrión (DYR)
+    slot.innerHTML = `
+      <video id="hostRemoteVideo" class="video-media-element" autoplay playsinline muted style="display:block; width: 100%; height: 100%; object-fit: cover;"></video>
+      <div class="video-off-placeholder" id="localVideoOffHolder" style="display: none;">
+        <div class="avatar-disc" style="background: linear-gradient(135deg, #ffd700, #ff8c00); box-shadow: 0 0 20px rgba(255, 215, 0, 0.5);">
+          <div class="avatar-inner-img" style="color: #000; font-weight: 900;">👑</div>
+        </div>
+        <span style="font-size: 11px; color: #ffd700; font-weight: 700;">👑 CREADOR DYR</span>
+      </div>
+      <div class="slot-badge-bar">
+        <span class="slot-name-tag">
+          <span class="creator-badge-chip">👑 CREADOR</span>
+          <strong style="color: #ffd700;">DYR</strong>
+        </span>
+        <div class="slot-status-icons">
+          <div class="mic-badge" id="hostMicBadgeIcon">🎙️</div>
+        </div>
+      </div>
+    `;
+  }
+
+  attachSeatMovingAndDragControls(slot, seatIndex, TokTokState.localUser.name || "DYR");
+
+  slot.addEventListener("click", (e) => {
+    burstHearts(e.clientX, e.clientY);
+  });
+
+  return slot;
+}
+
+function updateHostSeatElement(slot) {
+  const isCreator = TokTokState.localUser.isCreator || TokTokState.localUser.email === "davidyrosa1979@gmail.com";
+  const micBadge = document.getElementById("localMicBadgeIcon");
+  if (micBadge) {
+    micBadge.className = `mic-badge ${TokTokState.localUser.micOn ? '' : 'muted'}`;
+    micBadge.textContent = TokTokState.localUser.micOn ? '🎙️' : '🔇';
+  }
+  const offHolder = document.getElementById("localVideoOffHolder");
+  if (offHolder && TokTokState.localUser.isHost) {
+    offHolder.style.display = TokTokState.localUser.cameraOn ? 'none' : 'flex';
+  }
+}
+
+function createOccupiedSeatElement(guest, seatIndex) {
+  const slot = document.createElement("div");
+  slot.className = "guest-slot";
+  slot.id = `seat-${seatIndex}`;
+  slot.dataset.guestId = guest.id;
+  slot.dataset.movingMode = String(TokTokState.movingFromSeatIndex !== null);
+  const initial = (guest.name || "US").substring(0, 2).toUpperCase();
+  const isMod = isUserModerator(guest.id) || isUserModerator(guest.handle) || isUserModerator(guest.name);
+  const isMe = guest.id === TokTokState.localUser.id;
+  const isHostUser = TokTokState.localUser.isHost || TokTokState.localUser.id === "user_dyr_creator";
+
+  if (isMe) {
+    // Es el propio usuario local en el asiento del escenario
+    slot.innerHTML = `
+      <video class="video-media-element" id="localGuestVideo-${seatIndex}" autoplay playsinline muted style="display: ${TokTokState.localUser.cameraOn ? 'block' : 'none'}; width: 100%; height: 100%; object-fit: cover;"></video>
+      <div class="video-off-placeholder" id="guestVideoOff-${seatIndex}" style="display: ${TokTokState.localUser.cameraOn ? 'none' : 'flex'};">
+        <div class="avatar-disc" style="background: ${guest.avatarBg}">
+          <div class="avatar-inner-img">${initial}</div>
+        </div>
+        <span style="font-size: 11px; color: var(--text-muted);">Cámara Apagada</span>
+      </div>
+      <!-- Botón para Bajarse del Escenario -->
+      <button class="btn-slot-leave-stage" onclick="event.stopPropagation(); leaveStage();" title="Bajarse del escenario y volver a ser espectador" style="position: absolute; top: 6px; right: 6px; z-index: 10; background: rgba(254, 44, 85, 0.92); color: #fff; border: 1px solid rgba(255,255,255,0.4); border-radius: 6px; padding: 4px 8px; font-size: 11px; font-weight: 800; cursor: pointer; display: flex; align-items: center; gap: 4px; box-shadow: 0 2px 8px rgba(0,0,0,0.5);">
+        🚪 Bajar
+      </button>
+      <div class="slot-badge-bar">
+        <span class="slot-name-tag">
+          <span style="color: var(--tok-cyan);">● TÚ (#${seatIndex + 1})</span>
+          <strong>${guest.name}</strong>
+        </span>
+        <div class="slot-status-icons">
+          <div class="mic-badge ${TokTokState.localUser.micOn ? '' : 'muted'}" id="micBadge-${seatIndex}">
+            ${TokTokState.localUser.micOn ? '🎙️' : '🔇'}
+          </div>
+        </div>
+      </div>
+    `;
+  } else {
+    // Es otro usuario remoto conectado en vivo (Rosa, Pikachu, etc.)
+    slot.innerHTML = `
+      <video class="video-media-element guest-video-player" id="video-guest-${seatIndex}" autoplay playsinline muted style="display: block; width: 100%; height: 100%; object-fit: cover;"></video>
+      <div class="video-off-placeholder" id="guestVideoOff-${seatIndex}" style="display: none;">
+        <div class="avatar-disc" style="background: ${guest.avatarBg}">
+          <div class="avatar-inner-img">${initial}</div>
+        </div>
+        <span style="font-size: 11px; color: var(--text-muted);">Cámara Apagada</span>
+      </div>
+      <div class="slot-badge-bar">
+        <span class="slot-name-tag interactive-stage-user" style="cursor: pointer;" title="Haz clic para enviar regalo o interactuar con ${guest.name}">
+          ${isMod ? '<span class="chat-badge-mod" style="font-size: 8px;">🛡️ MOD</span>' : '<span style="color: var(--tok-cyan);">● #' + (seatIndex + 1) + '</span>'}
+          <span>${guest.name}</span>
+          <span style="font-size: 11px; margin-left: 2px;" title="Mandar regalo">🎁</span>
+        </span>
+        <div class="slot-status-icons">
+          <div class="mic-badge ${guest.micOn ? '' : 'muted'}" id="micBadge-${seatIndex}">
+            ${guest.micOn ? '🎙️' : '🔇'}
+          </div>
+        </div>
+      </div>
+    `;
+
+    const nameTag = slot.querySelector(".interactive-stage-user");
+    if (nameTag) {
+      nameTag.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openChatUserContextMenu(guest.name, guest.handle || `@${guest.name.toLowerCase()}`, "", e);
+      });
+    }
+
+    const existingStream = remoteStreams.get(guest.id);
+    if (existingStream) {
+      setTimeout(() => {
+        const vid = document.getElementById(`video-guest-${seatIndex}`);
+        if (vid) {
+          vid.srcObject = existingStream;
