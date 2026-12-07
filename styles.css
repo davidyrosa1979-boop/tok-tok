@@ -505,6 +505,27 @@ body.toktok-theme {
   height: 100%;
 }
 
+/* Los dos primeros asientos destacados arriba: ocupan 2 columnas y 2 filas cada uno */
+.video-grid.grid-16 #seat-0 {
+  grid-column: span 2;
+  grid-row: span 2;
+  min-height: 260px;
+}
+.video-grid.grid-16 #seat-1 {
+  grid-column: span 2;
+  grid-row: span 2;
+  min-height: 260px;
+}
+.video-grid.grid-16 #seat-0 .avatar-disc,
+.video-grid.grid-16 #seat-1 .avatar-disc {
+  width: 72px;
+  height: 72px;
+}
+.video-grid.grid-16 #seat-0 .avatar-inner-img,
+.video-grid.grid-16 #seat-1 .avatar-inner-img {
+  font-size: 28px;
+}
+
 /* Modo Destacado */
 .video-grid.layout-speaker {
   grid-template-columns: 3fr 1fr;
@@ -567,6 +588,13 @@ body.toktok-theme {
   border: 2px dashed #25f4ee !important;
   box-shadow: 0 0 18px rgba(37, 244, 238, 0.7) !important;
   cursor: pointer !important;
+}
+
+.guest-slot.touch-drag-hover {
+  border: 3px solid #00f2fe !important;
+  box-shadow: 0 0 25px rgba(0, 242, 254, 0.95) !important;
+  transform: scale(1.03) !important;
+  transition: transform 0.15s ease, box-shadow 0.15s ease !important;
 }
 
 .btn-move-seat-chip {
@@ -2304,6 +2332,25 @@ body.toktok-theme {
     border-radius: var(--radius-md) !important;
   }
 
+  /* Los dos primeros asientos en móvil (Izquierda y Derecha) alargados hacia abajo como doble asiento */
+  #seat-0, #seat-1 {
+    grid-column: span 1 !important;
+    grid-row: span 1 !important;
+    aspect-ratio: 9 / 14 !important;
+    min-height: 240px !important;
+    border: 2px solid rgba(254, 44, 85, 0.45) !important;
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.55), 0 0 12px rgba(254, 44, 85, 0.2) !important;
+  }
+
+  #seat-0 .avatar-disc, #seat-1 .avatar-disc {
+    width: clamp(52px, 14vw, 68px) !important;
+    height: clamp(52px, 14vw, 68px) !important;
+  }
+
+  #seat-0 .avatar-inner-img, #seat-1 .avatar-inner-img {
+    font-size: clamp(20px, 5.2vw, 26px) !important;
+  }
+
   .slot-name-badge {
     font-size: 10px;
     padding: 2px 5px;
@@ -2328,6 +2375,10 @@ body.toktok-theme {
     .guest-slot, .empty-seat-slot {
       aspect-ratio: 1.25 / 1 !important;
       border-radius: 8px !important;
+    }
+    #seat-0, #seat-1 {
+      aspect-ratio: 9 / 14 !important;
+      min-height: 200px !important;
     }
     .slot-name-tag {
       font-size: 8.5px !important;
@@ -4994,6 +5045,213 @@ body.toktok-theme {
   font-size: 13.5px;
   color: #e2e8f0;
   font-weight: 600;
+}
+
+/* ===================================================================
+   SUPERPOSICIÓN TRANSPARENTE DE CHAT EN VIVO ESTILO TIKTOK
+   Ubicada sobre el escenario principal encima de Micrófono y Moderación
+   =================================================================== */
+.stage-transparent-chat-overlay {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  width: min(340px, 80vw);
+  max-height: 220px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  z-index: 45;
+  pointer-events: none;
+}
+
+.transparent-chat-stream {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 165px;
+  overflow-y: hidden;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 20%, black 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, black 20%, black 100%);
+}
+
+.overlay-chat-bubble {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px;
+  background: rgba(15, 23, 42, 0.72);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  padding: 5px 10px;
+  color: #ffffff;
+  font-size: 12.5px;
+  line-height: 1.35;
+  max-width: 100%;
+  word-break: break-word;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+  animation: overlayBubbleFadeIn 0.22s ease-out;
+  transition: opacity 0.5s ease-out;
+}
+
+@keyframes overlayBubbleFadeIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.overlay-chat-bubble.is-fading {
+  opacity: 0.35;
+}
+
+.overlay-chat-sender {
+  font-weight: 700;
+  color: #25f4ee;
+  margin-right: 3px;
+  font-size: 12px;
+}
+
+.overlay-chat-sender.is-creator {
+  color: #ffd700;
+  text-shadow: 0 0 6px rgba(255, 215, 0, 0.45);
+}
+
+.overlay-chat-sender.is-mod {
+  color: #a78bfa;
+}
+
+.overlay-chat-text {
+  color: #f8fafc;
+  font-weight: 500;
+  font-size: 12.5px;
+}
+
+.overlay-chat-bubble.is-gift {
+  background: linear-gradient(135deg, rgba(254, 44, 85, 0.85), rgba(255, 140, 0, 0.85));
+  border-color: rgba(255, 215, 0, 0.5);
+  box-shadow: 0 4px 16px rgba(254, 44, 85, 0.4);
+}
+
+.overlay-chat-bubble.is-gift .overlay-chat-sender {
+  color: #ffffff;
+}
+
+.overlay-chat-bubble.is-gift .overlay-chat-text {
+  color: #fffbeb;
+  font-weight: 600;
+}
+
+.overlay-chat-controls {
+  margin-top: 6px;
+  pointer-events: auto;
+}
+
+.overlay-quick-comment-btn {
+  background: rgba(15, 23, 42, 0.72);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 9999px;
+  color: #e2e8f0;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 5px 12px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: all 0.18s ease;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+
+.overlay-quick-comment-btn:hover,
+.overlay-quick-comment-btn:active {
+  background: rgba(254, 44, 85, 0.3);
+  border-color: #fe2c55;
+  color: #ffffff;
+}
+
+.overlay-quick-comment-btn .quick-btn-icon {
+  font-size: 13px;
+}
+
+.overlay-quick-input-form {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  background: rgba(15, 23, 42, 0.94);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid #fe2c55;
+  border-radius: 9999px;
+  padding: 3px 6px 3px 12px;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.6);
+  animation: overlayBubbleFadeIn 0.2s ease-out;
+}
+
+.overlay-quick-input {
+  background: transparent;
+  border: none;
+  outline: none;
+  color: #ffffff;
+  font-size: 12px;
+  flex: 1;
+  min-width: 140px;
+}
+
+.overlay-quick-input::placeholder {
+  color: #94a3b8;
+}
+
+.overlay-quick-send-btn,
+.overlay-quick-close-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 11px;
+  transition: transform 0.15s;
+}
+
+.overlay-quick-send-btn {
+  background: #fe2c55;
+  color: #ffffff;
+}
+
+.overlay-quick-send-btn:hover {
+  transform: scale(1.08);
+}
+
+.overlay-quick-close-btn {
+  background: rgba(255, 255, 255, 0.15);
+  color: #cbd5e1;
+}
+
+.overlay-quick-close-btn:hover {
+  background: rgba(255, 255, 255, 0.3);
+  color: #ffffff;
+}
+
+@media (max-width: 600px) {
+  .stage-transparent-chat-overlay {
+    bottom: 8px;
+    left: 8px;
+    width: min(290px, 75vw);
+    max-height: 190px;
+  }
+  .transparent-chat-stream {
+    max-height: 140px;
+  }
+  .overlay-chat-bubble {
+    font-size: 11.5px;
+    padding: 4px 8px;
+  }
 }
 
 

@@ -6,7 +6,7 @@
  */
 
 // Versión Web y Detección de Versión de APK
-const CLIENT_WEB_VERSION = "43";
+const CLIENT_WEB_VERSION = "46";
 let CURRENT_APK_VERSION = null;
 try {
   const _urlParams = new URLSearchParams(window.location.search);
@@ -752,53 +752,91 @@ window.leaveStage = leaveStage;
 
 // ===================================================================
 // RENDERIZADO DEL ESCENARIO (1 HOST + HASTA 15 ASIENTOS DE INVITADOS)
+// ===================================================================
+// RENDERIZADO DEL ESCENARIO (HASTA 16 ASIENTOS DINÁMICOS Y REORDENABLES)
 // NO DESTRUYE ELEMENTOS <video> ACTIVOS PARA EVITAR QUE SE CONGELE LA CÁMARA
 // ===================================================================
 function renderVideoGrid() {
   const gridContainer = document.getElementById("videoGrid");
   if (!gridContainer) return;
 
-  // 1. Asiento 0: Anfitrión (DYR)
-  let hostSlot = document.getElementById("seat-0");
-  if (!hostSlot) {
-    hostSlot = createHostSeatElement();
-    gridContainer.appendChild(hostSlot);
-  } else {
-    updateHostSeatElement(hostSlot);
+  // Si el usuario es el anfitrión y aún no tiene asiento asignado en stageSeats, colocarlo por defecto en el asiento 0
+  if (TokTokState.localUser.isHost) {
+    const isSeatedSomewhere = TokTokState.stageSeats.some(s => s && (
+      s.id === TokTokState.localUser.id || 
+      (s.email && TokTokState.localUser.email && s.email.toLowerCase().trim() === TokTokState.localUser.email.toLowerCase().trim()) ||
+      (s.handle && s.handle.toLowerCase().replace('@','') === (TokTokState.localUser.handle||'').toLowerCase().replace('@','')) ||
+      (s.isHost && TokTokState.localUser.isHost)
+    ));
+    if (!isSeatedSomewhere && !TokTokState.stageSeats[0]) {
+      TokTokState.stageSeats[0] = {
+        id: TokTokState.localUser.id,
+        name: TokTokState.localUser.name,
+        handle: TokTokState.localUser.handle,
+        email: TokTokState.localUser.email,
+        avatarBg: TokTokState.localUser.avatarBg,
+        isCreator: TokTokState.localUser.isCreator,
+        isHost: true,
+        cameraOn: TokTokState.localUser.cameraOn,
+        micOn: TokTokState.localUser.micOn,
+        seatIndex: 0
+      };
+    }
   }
 
-  // 2. Asientos 1 al 15: Invitados según su posición exacta en stageSeats
-  for (let i = 1; i <= TokTokState.room.maxGuestSeats; i++) {
-    let guestData = null;
+  const isMovingActive = TokTokState.movingFromSeatIndex !== null;
+
+  // Renderizado dinámico de los 16 asientos (índices 0 al 15)
+  for (let i = 0; i <= TokTokState.room.maxGuestSeats; i++) {
+    let seatData = null;
     if (TokTokState.stageSeats && TokTokState.stageSeats[i]) {
-      guestData = TokTokState.stageSeats[i];
+      seatData = TokTokState.stageSeats[i];
     } else if (TokTokState.guestsOnStage) {
-      guestData = TokTokState.guestsOnStage.find(g => g && g.seatIndex === i);
+      seatData = TokTokState.guestsOnStage.find(g => g && g.seatIndex === i);
     }
 
-    let seatSlot = document.getElementById(`seat-${i}`);
-    const isMovingActive = TokTokState.movingFromSeatIndex !== null;
+    const seatSlot = document.getElementById(`seat-${i}`);
 
-    if (guestData) {
+    if (seatData) {
+      const isMe = (seatData.id === TokTokState.localUser.id) || (TokTokState.localUser.isHost && (seatData.isHost || seatData.isCreator));
+      const targetType = isMe ? "host" : "guest";
       const currentGuestId = seatSlot ? seatSlot.dataset.guestId : null;
-      if (!seatSlot || seatSlot.classList.contains("empty-seat-slot") || currentGuestId !== guestData.id || seatSlot.dataset.movingMode !== String(isMovingActive)) {
-        const newOccupiedSlot = createOccupiedSeatElement(guestData, i);
-        if (seatSlot) {
-          gridContainer.replaceChild(newOccupiedSlot, seatSlot);
+      const currentType = seatSlot ? seatSlot.dataset.slotType : null;
+
+      if (!seatSlot || currentType !== targetType || currentGuestId !== seatData.id || seatSlot.dataset.movingMode !== String(isMovingActive)) {
+        let newSlot;
+        if (isMe) {
+          newSlot = createHostSeatElement(i);
         } else {
-          gridContainer.appendChild(newOccupiedSlot);
+          newSlot = createOccupiedSeatElement(seatData, i);
+        }
+        newSlot.dataset.slotType = targetType;
+        if (seatSlot) {
+          gridContainer.replaceChild(newSlot, seatSlot);
+        } else {
+          gridContainer.appendChild(newSlot);
         }
       } else {
-        updateOccupiedSeatElement(seatSlot, guestData, i);
+        if (isMe) {
+          updateHostSeatElement(seatSlot);
+          attachSeatMovingAndDragControls(seatSlot, i, TokTokState.localUser.name || "DYR");
+        } else {
+          updateOccupiedSeatElement(seatSlot, seatData, i);
+        }
       }
     } else {
-      if (!seatSlot || !seatSlot.classList.contains("empty-seat-slot") || seatSlot.dataset.movingMode !== String(isMovingActive)) {
+      // Casilla vacía
+      const currentType = seatSlot ? seatSlot.dataset.slotType : null;
+      if (!seatSlot || currentType !== "empty" || seatSlot.dataset.movingMode !== String(isMovingActive)) {
         const emptySlot = createEmptySeatElement(i);
+        emptySlot.dataset.slotType = "empty";
         if (seatSlot) {
           gridContainer.replaceChild(emptySlot, seatSlot);
         } else {
           gridContainer.appendChild(emptySlot);
         }
+      } else {
+        attachSeatMovingAndDragControls(seatSlot, i, "Libre");
       }
     }
   }
@@ -809,11 +847,14 @@ function renderVideoGrid() {
   updateDockLeaveStageVisibility();
 }
 
-function createHostSeatElement() {
+function createHostSeatElement(seatIndex = 0) {
   const slot = document.createElement("div");
   const isCreator = TokTokState.localUser.isCreator || TokTokState.localUser.email === "davidyrosa1979@gmail.com";
   slot.className = `guest-slot is-host ${isCreator ? 'is-creator' : ''}`;
-  slot.id = "seat-0";
+  slot.id = `seat-${seatIndex}`;
+  slot.dataset.guestId = TokTokState.localUser.id;
+  slot.dataset.slotType = "host";
+  slot.dataset.movingMode = String(TokTokState.movingFromSeatIndex !== null);
 
   if (TokTokState.localUser.isHost) {
     // Si el usuario local es el Anfitrión, mostrar su cámara local
@@ -839,7 +880,7 @@ function createHostSeatElement() {
       </div>
     `;
   } else {
-    // Si el usuario local es un Invitado (Rosa), en el asiento 0 ve la cámara del Host (DYR)
+    // Si el usuario local es un Invitado (Rosa), ve la cámara remota del Anfitrión (DYR)
     slot.innerHTML = `
       <video id="hostRemoteVideo" class="video-media-element" autoplay playsinline muted style="display:block; width: 100%; height: 100%; object-fit: cover;"></video>
       <div class="video-off-placeholder" id="localVideoOffHolder" style="display: none;">
@@ -859,6 +900,8 @@ function createHostSeatElement() {
       </div>
     `;
   }
+
+  attachSeatMovingAndDragControls(slot, seatIndex, TokTokState.localUser.name || "DYR");
 
   slot.addEventListener("click", (e) => {
     burstHearts(e.clientX, e.clientY);
@@ -965,54 +1008,11 @@ function createOccupiedSeatElement(guest, seatIndex) {
   }
 
   // Controles exclusivos del Anfitrión para mover y reordenar asientos
-  if (isHostUser) {
-    slot.setAttribute("draggable", "true");
-
-    const isThisSource = TokTokState.movingFromSeatIndex === seatIndex;
-    const moveBtn = document.createElement("button");
-    moveBtn.className = "btn-move-seat-chip";
-    moveBtn.innerHTML = isThisSource ? "✕ Cancelar" : "🔀 Mover";
-    moveBtn.title = isThisSource ? "Cancelar movimiento" : "Mover este asiento a otra posición";
-    moveBtn.onclick = (e) => {
-      e.stopPropagation();
-      startMovingSeat(seatIndex);
-    };
-    slot.appendChild(moveBtn);
-
-    if (isThisSource) {
-      slot.classList.add("is-moving-source");
-    } else if (TokTokState.movingFromSeatIndex !== null) {
-      slot.classList.add("is-moving-target");
-      const banner = document.createElement("div");
-      banner.className = "seat-move-target-banner";
-      banner.innerHTML = `
-        <span>🔄 Cambiar aquí</span>
-        <span style="font-size: 10px; opacity: 0.85;">Asiento #${seatIndex + 1} (${guest.name})</span>
-      `;
-      banner.onclick = (e) => {
-        e.stopPropagation();
-        executeSeatSwap(TokTokState.movingFromSeatIndex, seatIndex);
-      };
-      slot.appendChild(banner);
-    }
-
-    slot.addEventListener("dragstart", (e) => {
-      e.dataTransfer.setData("text/plain", seatIndex.toString());
-      TokTokState.movingFromSeatIndex = seatIndex;
-    });
-    slot.addEventListener("dragover", (e) => { e.preventDefault(); });
-    slot.addEventListener("drop", (e) => {
-      e.preventDefault();
-      const from = parseInt(e.dataTransfer.getData("text/plain"), 10);
-      if (from && from !== seatIndex) {
-        executeSeatSwap(from, seatIndex);
-      }
-    });
-  }
+  attachSeatMovingAndDragControls(slot, seatIndex, guest.name);
 
   slot.addEventListener("click", (e) => {
     burstHearts(e.clientX, e.clientY);
-    if (!isMe && !isHostUser) {
+    if (!isMe && !isCurrentUserStageHost()) {
       openGiftDrawerForUser(guest);
     }
   });
@@ -1029,6 +1029,7 @@ function updateOccupiedSeatElement(slot, guest, seatIndex) {
     micBadge.className = `mic-badge ${isMicOn ? '' : 'muted'}`;
     micBadge.textContent = isMicOn ? '🎙️' : '🔇';
   }
+  attachSeatMovingAndDragControls(slot, seatIndex, guest.name);
 }
 
 function createEmptySeatElement(seatIndex) {
@@ -1037,7 +1038,6 @@ function createEmptySeatElement(seatIndex) {
   slot.id = `seat-${seatIndex}`;
   slot.dataset.movingMode = String(TokTokState.movingFromSeatIndex !== null);
   delete slot.dataset.guestId;
-  const isHostUser = TokTokState.localUser.isHost || TokTokState.localUser.id === "user_dyr_creator";
 
   slot.innerHTML = `
     <span class="seat-number-label">Asiento #${seatIndex + 1} de 16</span>
@@ -1048,31 +1048,7 @@ function createEmptySeatElement(seatIndex) {
     </div>
   `;
 
-  if (isHostUser) {
-    if (TokTokState.movingFromSeatIndex !== null) {
-      slot.classList.add("is-moving-target");
-      const banner = document.createElement("div");
-      banner.className = "seat-move-target-banner";
-      banner.innerHTML = `
-        <span>📍 Mover a este Asiento</span>
-        <span style="font-size: 10px; opacity: 0.85;">Asiento #${seatIndex + 1} Libre</span>
-      `;
-      banner.onclick = (e) => {
-        e.stopPropagation();
-        executeSeatSwap(TokTokState.movingFromSeatIndex, seatIndex);
-      };
-      slot.appendChild(banner);
-    }
-
-    slot.addEventListener("dragover", (e) => { e.preventDefault(); });
-    slot.addEventListener("drop", (e) => {
-      e.preventDefault();
-      const from = parseInt(e.dataTransfer.getData("text/plain"), 10);
-      if (from && from !== seatIndex) {
-        executeSeatSwap(from, seatIndex);
-      }
-    });
-  }
+  attachSeatMovingAndDragControls(slot, seatIndex, "Libre");
 
   slot.addEventListener("click", () => {
     if (TokTokState.movingFromSeatIndex === null) {
@@ -1083,42 +1059,207 @@ function createEmptySeatElement(seatIndex) {
   return slot;
 }
 
+function isCurrentUserStageHost() {
+  const u = TokTokState.localUser;
+  if (!u) return false;
+  return Boolean(
+    u.isHost || 
+    u.isCreator || 
+    u.id === "user_dyr_creator" || 
+    (u.email && u.email.toLowerCase().trim() === "davidyrosa1979@gmail.com") ||
+    (u.handle && u.handle.toLowerCase().replace(/^@/, '') === "dyr")
+  );
+}
+window.isCurrentUserStageHost = isCurrentUserStageHost;
+
+function attachSeatMovingAndDragControls(slot, seatIndex, displayName) {
+  if (!isCurrentUserStageHost()) return;
+
+  // Limpiar controles previos
+  slot.querySelectorAll(".btn-move-seat-chip, .seat-move-target-banner").forEach(el => el.remove());
+
+  const isThisSource = (TokTokState.movingFromSeatIndex === seatIndex);
+  const isMovingActive = (TokTokState.movingFromSeatIndex !== null);
+
+  slot.classList.remove("is-moving-source", "is-moving-target");
+  if (isThisSource) {
+    slot.classList.add("is-moving-source");
+  } else if (isMovingActive) {
+    slot.classList.add("is-moving-target");
+  }
+
+  // Botón chip "Mover" / "Cancelar"
+  const moveBtn = document.createElement("button");
+  moveBtn.className = "btn-move-seat-chip";
+  moveBtn.type = "button";
+  moveBtn.innerHTML = isThisSource ? "✕ Cancelar" : "🔀 Mover";
+  moveBtn.title = isThisSource ? "Cancelar movimiento de asiento" : "Mover o cambiar este asiento de lugar";
+  moveBtn.onclick = (e) => {
+    e.stopPropagation();
+    startMovingSeat(seatIndex);
+  };
+  slot.appendChild(moveBtn);
+
+  // Banner para pulsar como destino del intercambio
+  if (isMovingActive && !isThisSource) {
+    const banner = document.createElement("div");
+    banner.className = "seat-move-target-banner";
+    const label = (seatIndex === 0) ? "Asiento Principal #1 (Izquierda)" : `Asiento #${seatIndex + 1} (${displayName || 'Libre'})`;
+    banner.innerHTML = `
+      <span>🔄 Cambiar aquí</span>
+      <span style="font-size: 10px; opacity: 0.9;">${label}</span>
+    `;
+    banner.onclick = (e) => {
+      e.stopPropagation();
+      executeSeatSwap(TokTokState.movingFromSeatIndex, seatIndex);
+    };
+    slot.appendChild(banner);
+  }
+
+  // Arrastre con ratón (PC)
+  slot.setAttribute("draggable", "true");
+  slot.ondragstart = (e) => {
+    e.dataTransfer.setData("text/plain", seatIndex.toString());
+    TokTokState.movingFromSeatIndex = seatIndex;
+  };
+  slot.ondragover = (e) => { e.preventDefault(); };
+  slot.ondrop = (e) => {
+    e.preventDefault();
+    const from = parseInt(e.dataTransfer.getData("text/plain"), 10);
+    if (!isNaN(from) && from !== seatIndex) {
+      executeSeatSwap(from, seatIndex);
+    }
+  };
+
+  // Movimiento táctil por pulsación prolongada o arrastre con el dedo (iPhone/Android)
+  let touchTimer = null;
+  let touchStartX = 0;
+  let touchStartY = 0;
+  let didHoldLong = false;
+
+  slot.ontouchstart = (e) => {
+    if (e.touches.length !== 1) return;
+    const t = e.touches[0];
+    touchStartX = t.clientX;
+    touchStartY = t.clientY;
+    didHoldLong = false;
+
+    touchTimer = setTimeout(() => {
+      didHoldLong = true;
+      startMovingSeat(seatIndex);
+      if (navigator.vibrate) navigator.vibrate(50);
+    }, 320);
+  };
+
+  slot.ontouchmove = (e) => {
+    if (e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const dx = Math.abs(t.clientX - touchStartX);
+    const dy = Math.abs(t.clientY - touchStartY);
+
+    if (!didHoldLong && (dx > 12 || dy > 12)) {
+      clearTimeout(touchTimer);
+      touchTimer = null;
+    }
+
+    if (didHoldLong && TokTokState.movingFromSeatIndex !== null) {
+      e.preventDefault();
+      const elUnder = document.elementFromPoint(t.clientX, t.clientY);
+      const targetSlot = elUnder ? elUnder.closest(".guest-slot") : null;
+      document.querySelectorAll(".guest-slot.touch-drag-hover").forEach(el => el.classList.remove("touch-drag-hover"));
+      if (targetSlot && targetSlot !== slot) {
+        targetSlot.classList.add("touch-drag-hover");
+      }
+    }
+  };
+
+  slot.ontouchend = (e) => {
+    if (touchTimer) {
+      clearTimeout(touchTimer);
+      touchTimer = null;
+    }
+    document.querySelectorAll(".guest-slot.touch-drag-hover").forEach(el => el.classList.remove("touch-drag-hover"));
+
+    if (didHoldLong && TokTokState.movingFromSeatIndex !== null) {
+      const t = e.changedTouches[0];
+      const elUnder = document.elementFromPoint(t.clientX, t.clientY);
+      const targetSlot = elUnder ? elUnder.closest(".guest-slot") : null;
+      if (targetSlot && targetSlot !== slot) {
+        const match = (targetSlot.id || "").match(/^seat-(\d+)$/);
+        if (match) {
+          const targetIdx = parseInt(match[1], 10);
+          executeSeatSwap(seatIndex, targetIdx);
+        }
+      }
+    }
+  };
+
+  slot.ontouchcancel = () => {
+    if (touchTimer) {
+      clearTimeout(touchTimer);
+      touchTimer = null;
+    }
+    document.querySelectorAll(".guest-slot.touch-drag-hover").forEach(el => el.classList.remove("touch-drag-hover"));
+  };
+}
+window.attachSeatMovingAndDragControls = attachSeatMovingAndDragControls;
+
 function startMovingSeat(seatIndex) {
-  if (!TokTokState.localUser.isHost && TokTokState.localUser.id !== "user_dyr_creator") return;
+  if (!isCurrentUserStageHost()) return;
+  seatIndex = parseInt(seatIndex, 10);
+  if (isNaN(seatIndex)) return;
+
   if (TokTokState.movingFromSeatIndex === seatIndex) {
     TokTokState.movingFromSeatIndex = null;
   } else {
     TokTokState.movingFromSeatIndex = seatIndex;
     playSoundFx('pop');
+    if (navigator.vibrate) navigator.vibrate(40);
   }
   renderVideoGrid();
 }
 window.startMovingSeat = startMovingSeat;
 
 function executeSeatSwap(fromIndex, toIndex) {
-  if (!TokTokState.localUser.isHost && TokTokState.localUser.id !== "user_dyr_creator") return;
+  if (!isCurrentUserStageHost()) return;
   fromIndex = parseInt(fromIndex, 10);
   toIndex = parseInt(toIndex, 10);
-  if (!fromIndex || !toIndex || fromIndex === toIndex) return;
+  if (isNaN(fromIndex) || isNaN(toIndex) || fromIndex < 0 || toIndex < 0 || fromIndex > 15 || toIndex > 15 || fromIndex === toIndex) return;
 
   TokTokState.movingFromSeatIndex = null;
 
   // Actualización optimista inmediata en cliente
   if (TokTokState.stageSeats) {
     const temp = TokTokState.stageSeats[fromIndex];
-    TokTokState.stageSeats[fromIndex] = TokTokState.stageSeats[toIndex];
-    TokTokState.stageSeats[toIndex] = temp;
+    TokTokState.stageSeats[fromIndex] = TokTokState.stageSeats[toIndex] || null;
+    TokTokState.stageSeats[toIndex] = temp || null;
     if (TokTokState.stageSeats[fromIndex]) TokTokState.stageSeats[fromIndex].seatIndex = fromIndex;
     if (TokTokState.stageSeats[toIndex]) TokTokState.stageSeats[toIndex].seatIndex = toIndex;
   }
 
+  // Sincronizar también guestsOnStage para reflejar la nueva posición
+  if (TokTokState.guestsOnStage) {
+    TokTokState.guestsOnStage.forEach(g => {
+      if (g.seatIndex === fromIndex) {
+        g.seatIndex = toIndex;
+      } else if (g.seatIndex === toIndex) {
+        g.seatIndex = fromIndex;
+      }
+    });
+  }
+
   renderVideoGrid();
   playSoundFx('fanfare');
+  if (navigator.vibrate) navigator.vibrate([40, 40, 40]);
 
+  const token = localStorage.getItem("toktok_session_token") || localStorage.getItem("toktok_token") || "";
   const swapPayload = {
     fromIndex,
     toIndex,
-    hostUserId: TokTokState.localUser.id
+    roomId: TokTokState.roomId || "main",
+    hostUserId: TokTokState.localUser.id,
+    userEmail: TokTokState.localUser.email,
+    userHandle: TokTokState.localUser.handle
   };
 
   if (realtimeSocket && realtimeSocket.readyState === 1) {
@@ -1127,9 +1268,12 @@ function executeSeatSwap(fromIndex, toIndex) {
     } catch (_) {}
   }
 
+  const headers = { "Content-Type": "application/json" };
+  if (token) headers["Authorization"] = `Bearer ${token}`;
+
   fetch("/api/stage/swap", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers,
     body: JSON.stringify(swapPayload)
   }).then(res => res.json()).then(data => {
     if (data && data.stageSeats) {
@@ -2515,18 +2659,32 @@ function handleSendDm(e) {
 // ===================================================================
 // SISTEMA DE CHAT EN VIVO DE LA SALA (CON BADGES Y MENÚ INTERACTIVO)
 // ===================================================================
+function escapeHtml(str) {
+  if (typeof str !== "string") return String(str || "");
+  return str
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
+}
+window.escapeHtml = escapeHtml;
+
 function addChatMessage(userName, messageText, isGift = false) {
   const container = document.getElementById("chatContainer");
   if (!container) return;
 
-  const cleanName = userName.replace('@', '').trim();
+  const cleanName = (userName || "Usuario").replace('@', '').trim();
+  const safeName = escapeHtml(cleanName);
+  const safeMessage = escapeHtml(messageText);
+
   const isCreator = cleanName.toUpperCase() === "DYR" || cleanName.includes("CREADOR") || (userName === TokTokState.localUser.name && TokTokState.localUser.isCreator);
   const isMod = !isCreator && (isUserModerator(cleanName) || isUserModerator(`@${cleanName}`));
 
   const msgDiv = document.createElement("div");
   msgDiv.className = `chat-msg ${isGift ? 'gift-system-msg' : ''} ${isCreator ? 'is-creator' : ''} ${isMod ? 'is-mod' : ''}`;
 
-  const avatarInitial = isCreator ? "👑" : cleanName.substring(0, 1).toUpperCase();
+  const avatarInitial = isCreator ? "👑" : safeName.substring(0, 1).toUpperCase();
   const avatarColors = ["#25f4ee", "#fe2c55", "#face15", "#833ab4", "#00e5ff"];
   const randomColor = isCreator ? "linear-gradient(135deg, #ffd700, #ff8c00)" : (isMod ? "linear-gradient(135deg, #00f2fe, #4facfe)" : avatarColors[Math.floor(Math.random() * avatarColors.length)]);
 
@@ -2539,10 +2697,10 @@ function addChatMessage(userName, messageText, isGift = false) {
       ${avatarInitial}
     </div>
     <div class="chat-bubble">
-      <span class="chat-username interactive-user-tag" data-username="${cleanName}" data-handle="@${cleanName.toLowerCase()}" title="Haz clic para enviar mensaje privado, responder o moderar">
-        ${roleBadgeHtml}<strong style="${isCreator ? 'color: #ffd700;' : ''}">${cleanName}</strong>:
+      <span class="chat-username interactive-user-tag" data-username="${safeName}" data-handle="@${safeName.toLowerCase()}" title="Haz clic para enviar mensaje privado, responder o moderar">
+        ${roleBadgeHtml}<strong style="${isCreator ? 'color: #ffd700;' : ''}">${safeName}</strong>:
       </span>
-      <span class="chat-text">${messageText}</span>
+      <span class="chat-text">${safeMessage}</span>
     </div>
   `;
 
@@ -2563,6 +2721,49 @@ function addChatMessage(userName, messageText, isGift = false) {
   if (container.children.length > 50) {
     container.removeChild(container.firstChild);
   }
+
+  // Reflejar también en la superposición transparente sobre el escenario (estilo TikTok)
+  addTransparentOverlayChatMessage(cleanName, messageText, isCreator, isMod, isGift);
+}
+
+function addTransparentOverlayChatMessage(userName, messageText, isCreator = false, isMod = false, isGift = false) {
+  const stream = document.getElementById("transparentChatStream");
+  if (!stream) return;
+
+  const bubble = document.createElement("div");
+  bubble.className = `overlay-chat-bubble ${isGift ? 'is-gift' : ''}`;
+
+  const cleanName = (userName || "Usuario").replace('@', '').trim();
+  const safeName = escapeHtml(cleanName);
+  const safeMessage = escapeHtml(messageText);
+  const creatorClass = isCreator ? 'is-creator' : '';
+  const modClass = isMod ? 'is-mod' : '';
+  const icon = isCreator ? "👑 " : (isMod ? "🛡️ " : "");
+
+  bubble.innerHTML = `
+    <span class="overlay-chat-sender ${creatorClass} ${modClass}">${icon}${safeName}:</span>
+    <span class="overlay-chat-text">${safeMessage}</span>
+  `;
+
+  stream.appendChild(bubble);
+
+  while (stream.children.length > 6) {
+    stream.removeChild(stream.firstChild);
+  }
+
+  stream.scrollTop = stream.scrollHeight;
+
+  setTimeout(() => {
+    if (bubble && bubble.parentNode) {
+      bubble.classList.add("is-fading");
+    }
+  }, 12000);
+
+  setTimeout(() => {
+    if (bubble && bubble.parentNode) {
+      bubble.remove();
+    }
+  }, 24000);
 }
 
 // Comentarios en vivo de la comunidad
@@ -2831,25 +3032,21 @@ function setupEventListeners() {
     });
   });
 
-  // Enviar Mensaje en Chat con Moderación y Filtro de Palabras Soeces
-  const chatForm = document.getElementById("chatForm");
-  const chatInput = document.getElementById("chatInput");
-
-  chatForm.addEventListener("submit", (e) => {
-    e.preventDefault();
-    const text = chatInput.value.trim();
-    if (!text) return;
+  // Función unificada para enviar mensajes de chat en vivo
+  function sendLiveChatMessage(text) {
+    text = (text || "").trim();
+    if (!text) return false;
 
     // Verificar si el anfitrión ha pausado el chat
     if (TokTokState.moderation.isChatMuted) {
       alert("🔇 El chat en vivo está temporalmente pausado por el anfitrión.");
-      return;
+      return false;
     }
 
     // Filtro de palabras soeces en comentarios
     if (containsProfanity(text)) {
       alert("🚫 Comentario Bloqueado por Moderación:\n\nNo se permite el uso de palabras soeces ni insultos en el chat de Tok Tok según las normas de la comunidad.");
-      return;
+      return false;
     }
 
     const msgPayload = {
@@ -2860,7 +3057,6 @@ function setupEventListeners() {
     };
     seenChatIds.add(`${msgPayload.senderId}_${msgPayload.messageText}_${msgPayload.timestamp}`);
     addChatMessage(TokTokState.localUser.name, text);
-    chatInput.value = "";
     burstHearts(window.innerWidth - 100, window.innerHeight - 100);
 
     if (realtimeSocket && realtimeSocket.readyState === 1) {
@@ -2873,7 +3069,56 @@ function setupEventListeners() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(msgPayload)
     }).catch(() => {});
-  });
+    return true;
+  }
+  window.sendLiveChatMessage = sendLiveChatMessage;
+
+  // Enviar Mensaje en Chat con Moderación y Filtro de Palabras Soeces
+  const chatForm = document.getElementById("chatForm");
+  const chatInput = document.getElementById("chatInput");
+
+  if (chatForm && chatInput) {
+    chatForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const text = chatInput.value.trim();
+      if (text && sendLiveChatMessage(text)) {
+        chatInput.value = "";
+      }
+    });
+  }
+
+  // Controles de la superposición rápida de chat en el escenario
+  const overlayOpenBtn = document.getElementById("overlayOpenQuickChatBtn");
+  const overlayCloseBtn = document.getElementById("overlayQuickCloseBtn");
+  const overlayForm = document.getElementById("overlayQuickChatForm");
+  const overlayInput = document.getElementById("overlayQuickChatInput");
+
+  if (overlayOpenBtn && overlayForm && overlayInput) {
+    overlayOpenBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      overlayOpenBtn.style.display = "none";
+      overlayForm.style.display = "flex";
+      setTimeout(() => overlayInput.focus(), 60);
+    });
+
+    if (overlayCloseBtn) {
+      overlayCloseBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        overlayForm.style.display = "none";
+        overlayOpenBtn.style.display = "inline-flex";
+      });
+    }
+
+    overlayForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const val = overlayInput.value.trim();
+      if (val && sendLiveChatMessage(val)) {
+        overlayInput.value = "";
+      }
+      overlayForm.style.display = "none";
+      overlayOpenBtn.style.display = "inline-flex";
+    });
+  }
 
   // Pestañas de Autenticación (Iniciar Sesión vs Registrarse)
   const tabLoginBtn = document.getElementById("authTabLoginBtn");
@@ -5496,7 +5741,7 @@ function syncStageSeats(seats) {
   TokTokState.stageSeats = seats;
 
   const guests = [];
-  for (let i = 1; i < seats.length && i <= 15; i++) {
+  for (let i = 0; i < seats.length && i <= 15; i++) {
     if (seats[i]) {
       guests.push({
         id: seats[i].id,
@@ -5505,6 +5750,7 @@ function syncStageSeats(seats) {
         avatarBg: seats[i].avatarBg,
         email: seats[i].email,
         seatIndex: i,
+        isHost: Boolean(seats[i].isHost),
         cameraOn: seats[i].cameraOn !== undefined ? seats[i].cameraOn : true,
         micOn: seats[i].micOn !== undefined ? seats[i].micOn : true,
         isSpeaking: false,
@@ -6253,15 +6499,19 @@ async function initTokTokApp() {
     btnReload.addEventListener("click", () => performImmediateWebUpdate());
   }
 
-  const isBlocked = await checkAppVersionRequirement();
-  if (isBlocked) {
-    console.warn("La aplicación requiere actualización obligatoria antes de iniciar.");
-    return;
+  try {
+    const isBlocked = await checkAppVersionRequirement();
+    if (isBlocked && CURRENT_APK_VERSION) {
+      console.warn("La aplicación requiere actualización obligatoria de APK antes de iniciar.");
+      return;
+    }
+  } catch (err) {
+    console.warn("Aviso al verificar versión:", err);
   }
 
+  loadLocalProfile();
   loadRegisteredUsers();
   loadDmInbox();
-  loadLocalProfile();
   updateModeratorAccessUI();
   renderVideoGrid();
   renderGiftsCatalog();

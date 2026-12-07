@@ -14,7 +14,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Tok Tok">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=45">
+  <link rel="stylesheet" href="styles.css?v=46">
 </head>
 <body class="toktok-theme">
   <!-- Elemento de Audio WebRTC para Escuchar en Vivo a los Participantes -->
@@ -204,6 +204,22 @@
               <span class="gift-name" id="giftBannerName">envió un Regalo</span>
             </div>
             <div class="gift-combo-bubble" id="giftComboBubble">x1</div>
+          </div>
+        </div>
+
+        <!-- Superposición Transparente de Chat en Vivo Estilo TikTok (Sobre Micrófono y Moderación) -->
+        <div class="stage-transparent-chat-overlay" id="stageTransparentChatOverlay">
+          <div class="transparent-chat-stream" id="transparentChatStream" aria-live="polite"></div>
+          <div class="overlay-chat-controls">
+            <button type="button" class="overlay-quick-comment-btn" id="overlayOpenQuickChatBtn" title="Comentar en directo">
+              <span class="quick-btn-icon">💬</span>
+              <span>Comentar en pantalla...</span>
+            </button>
+            <form class="overlay-quick-input-form" id="overlayQuickChatForm" style="display: none;">
+              <input type="text" id="overlayQuickChatInput" class="overlay-quick-input" placeholder="Escribe un comentario..." maxlength="140" autocomplete="off" />
+              <button type="submit" class="overlay-quick-send-btn" title="Enviar comentario">🚀</button>
+              <button type="button" class="overlay-quick-close-btn" id="overlayQuickCloseBtn" title="Cerrar">✕</button>
+            </form>
           </div>
         </div>
       </section>
@@ -1325,6 +1341,7 @@
             <h3 style="font-size: 16px; margin: 0;">Bandeja de Entrada • Mensajes Privados</h3>
             <span class="modal-subtitle" style="font-size: 12px; color: var(--text-muted);">Conversaciones directas guardadas</span>
           </div>
+        </div>
         <div style="display: flex; align-items: center; gap: 8px;">
           <button type="button" class="btn-text-link" id="btnMarkAllDmsRead" style="font-size: 11.5px; color: #25f4ee; font-weight: 700; cursor: pointer; background: rgba(37, 244, 238, 0.12); padding: 4px 8px; border-radius: 6px; border: 1px solid rgba(37, 244, 238, 0.3);">
             ✓ Marcar leídos
@@ -1715,6 +1732,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=45"></script>
+  <script src="app.js?v=46"></script>
 </body>
 </html>

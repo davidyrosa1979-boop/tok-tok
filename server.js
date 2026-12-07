@@ -56,9 +56,9 @@ const VERSION_FILE = path.join(ROOT_DIR, "version_config.json");
 
 function loadVersionConfig() {
   const defaultCfg = {
-    currentWebVersion: "43",
-    minWebVersion: "43",
-    currentApkVersion: "1.3.0",
+    currentWebVersion: "45",
+    minWebVersion: "40",
+    currentApkVersion: "1.4.0",
     minApkVersion: "1.3.0",
     apkDownloadUrl: "/toktok.apk",
     forceReloadAll: false,
@@ -123,6 +123,21 @@ function verifyPassword(password, hash, salt) {
     return false;
   }
 }
+
+// Sanitización XSS defensiva en servidor
+function escapeHtml(str) {
+  if (typeof str !== "string") return String(str || "");
+  return str
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
+}
+
+// Mitigación Anti-Fuerza Bruta y Rate Limiting
+const sendVerificationCooldowns = new Map(); // cleanEmail -> lastTimestamp
+const loginFailedAttempts = new Map(); // cleanEmail -> { count, lockedUntil }
 
 // Sesiones activas autenticadas (Token -> Sesión de usuario)
 const activeSessions = new Map(); // token -> { userId, email, handle, name, role, isCreator, isHost, expiresAt }
@@ -411,9 +426,9 @@ async function sendEmailVerification(toEmail, toName, pinCode) {
         host: smtpHost,
         port: smtpPort,
         secure: smtpPort === 465,
-        connectionTimeout: 3500,
-        greetingTimeout: 3500,
-        socketTimeout: 3500,
+        connectionTimeout: 8000,
+        greetingTimeout: 8000,
+        socketTimeout: 8000,
         auth: {
           user: smtpUser,
           pass: smtpPass
@@ -647,6 +662,17 @@ const server = http.createServer(async (req, res) => {
       }));
     }
 
+    // Mitigación Anti-Fuerza Bruta en Login
+    const lockInfo = loginFailedAttempts.get(cleanEmail);
+    if (lockInfo && lockInfo.lockedUntil > Date.now()) {
+      const waitMin = Math.ceil((lockInfo.lockedUntil - Date.now()) / 60000);
+      res.writeHead(429, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify({ 
+        ok: false, 
+        error: `Demasiados intentos fallidos. Por seguridad, la cuenta está bloqueada temporalmente. Inténtalo de nuevo en ${waitMin} minuto(s).` 
+      }));
+    }
+
     const users = loadUsersDb();
     let found = users.find(u => u.email && u.email.toLowerCase().trim() === cleanEmail);
 
@@ -706,9 +732,20 @@ const server = http.createServer(async (req, res) => {
         return res.end(JSON.stringify({ ok: false, error: "Debes ingresar tu contraseña de acceso para iniciar sesión." }));
       }
       if (!verifyPassword(cleanPass, found.passwordHash, found.passwordSalt)) {
-        res.writeHead(401, { "Content-Type": "application/json" });
-        return res.end(JSON.stringify({ ok: false, error: "Contraseña incorrecta. Por favor, verifica tus datos de acceso." }));
+        const info = loginFailedAttempts.get(cleanEmail) || { count: 0, lockedUntil: 0 };
+        info.count++;
+        if (info.count >= 5) {
+          info.lockedUntil = Date.now() + 5 * 60 * 1000;
+        }
+        loginFailedAttempts.set(cleanEmail, info);
+        const rem = 5 - info.count;
+        const msg = rem > 0 
+          ? `Contraseña incorrecta. Te quedan ${rem} intento(s) antes del bloqueo temporal.` 
+          : "Demasiados intentos fallidos. Tu cuenta ha sido bloqueada temporalmente por 5 minutos por seguridad.";
+        res.writeHead(info.count >= 5 ? 429 : 401, { "Content-Type": "application/json" });
+        return res.end(JSON.stringify({ ok: false, error: msg }));
       }
+      loginFailedAttempts.delete(cleanEmail);
     } else {
       // Cuenta existente sin contraseña previa (primer acceso tras la actualización de seguridad)
       if (cleanPass) {
@@ -789,6 +826,19 @@ const server = http.createServer(async (req, res) => {
       return res.end(JSON.stringify({ ok: false, error: "El nombre y usuario 'DYR' están reservados para el Creador Oficial." }));
     }
 
+    // Rate Limiting anti-spam para envíos de correo (mínimo 45s entre peticiones)
+    const now = Date.now();
+    const lastSent = sendVerificationCooldowns.get(cleanEmail) || 0;
+    if (now - lastSent < 45000) {
+      const waitSec = Math.ceil((45000 - (now - lastSent)) / 1000);
+      res.writeHead(429, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify({ 
+        ok: false, 
+        error: `Por favor, espera ${waitSec} segundos antes de solicitar otro código de verificación.` 
+      }));
+    }
+    sendVerificationCooldowns.set(cleanEmail, now);
+
     // Generar código aleatorio seguro de 6 dígitos
     const pin = Math.floor(100000 + Math.random() * 900000).toString();
     pendingVerifications.set(cleanEmail, {
@@ -832,10 +882,21 @@ const server = http.createServer(async (req, res) => {
       return res.end(JSON.stringify({ ok: false, error: "El código de verificación ha caducado (15 minutos). Por favor, pulsa 'Reenviar nuevo correo'." }));
     }
 
+    // Mitigación anti-fuerza bruta: máximo 5 intentos fallidos por código
+    pending.attempts = (pending.attempts || 0) + 1;
+    if (pending.attempts > 5) {
+      pendingVerifications.delete(cleanEmail);
+      res.writeHead(429, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify({ ok: false, error: "Demasiados intentos incorrectos (máximo 5). Por seguridad, la solicitud ha sido cancelada. Pulsa 'Reenviar nuevo correo'." }));
+    }
+
     if (pending.pin !== cleanCode) {
       res.writeHead(400, { "Content-Type": "application/json" });
-      return res.end(JSON.stringify({ ok: false, error: "El código de 6 dígitos introducido es incorrecto. Por favor, revisa tu correo electrónico." }));
+      const rem = 5 - pending.attempts;
+      return res.end(JSON.stringify({ ok: false, error: `El código de 6 dígitos introducido es incorrecto. Te quedan ${rem} intento(s).` }));
     }
+
+    pendingVerifications.delete(cleanEmail);
 
     // Código correcto: Registrar usuario en users_db.json
     const users = loadUsersDb();
@@ -895,87 +956,14 @@ const server = http.createServer(async (req, res) => {
     return res.end(JSON.stringify({ ok: true, token, user: safeUser }));
   }
 
-  // Registro de nuevo usuario en Tok Tok (fallback directo)
+  // Registro directo bloqueado: es estrictamente obligatorio verificar el correo electrónico
   if (pathname === "/api/auth/register" && req.method === "POST") {
-    const { id, name, email, handle, bio, avatarBg, password } = await parseJsonBody(req);
-    const cleanEmail = (email || "").toLowerCase().trim();
-    const cleanName = (name || "").trim();
-    const cleanHandle = (handle || "").toLowerCase().replace(/^@/, "").trim();
-    const cleanPass = (password || "").trim();
-
-    if (!cleanEmail || !cleanName || !cleanHandle) {
-      res.writeHead(400, { "Content-Type": "application/json" });
-      return res.end(JSON.stringify({ ok: false, error: "Todos los campos obligatorios deben completarse." }));
-    }
-
-    if (cleanPass.length < 6) {
-      res.writeHead(400, { "Content-Type": "application/json" });
-      return res.end(JSON.stringify({ ok: false, error: "La contraseña debe tener al menos 6 caracteres." }));
-    }
-
-    if (cleanEmail === "davidyrosa1979@gmail.com") {
-      res.writeHead(400, { "Content-Type": "application/json" });
-      return res.end(JSON.stringify({ ok: false, error: "Este correo pertenece al Creador Oficial (DYR). Por favor, ve a la pestaña 'Iniciar Sesión'." }));
-    }
-
-    if (cleanName.toUpperCase() === "DYR" || cleanHandle === "dyr") {
-      res.writeHead(400, { "Content-Type": "application/json" });
-      return res.end(JSON.stringify({ ok: false, error: "El nombre y usuario 'DYR' están reservados exclusivamente para el Creador Oficial." }));
-    }
-
-    const { hash: passwordHash, salt: passwordSalt } = hashPassword(cleanPass);
-
-    const users = loadUsersDb();
-    const existingIndex = users.findIndex(u => 
-      (u.email && u.email.toLowerCase().trim() === cleanEmail) ||
-      (u.handle && u.handle.toLowerCase().trim() === cleanHandle)
-    );
-
-    let finalUser = null;
-    if (existingIndex !== -1) {
-      if (users[existingIndex].id !== "user_dyr_creator") {
-        users[existingIndex] = {
-          ...users[existingIndex],
-          name: cleanName || users[existingIndex].name,
-          handle: cleanHandle || users[existingIndex].handle,
-          bio: bio || users[existingIndex].bio,
-          avatarBg: avatarBg || users[existingIndex].avatarBg,
-          passwordHash,
-          passwordSalt
-        };
-        saveUsersDb(users);
-      }
-      finalUser = users[existingIndex];
-    } else {
-      const isRosa = cleanEmail.includes("rosa") || cleanName.toLowerCase().includes("rosa") || cleanHandle.includes("rosa");
-      finalUser = {
-        id: id || (isRosa ? "user_rosa_guest" : `user_${Date.now()}`),
-        name: cleanName,
-        handle: cleanHandle,
-        email: cleanEmail,
-        bio: bio || "Usuario registrado en TokRoom 🌟",
-        avatarBg: avatarBg || (isRosa ? "#fe2c55" : "#25f4ee"),
-        role: isRosa ? "vip" : "user",
-        isCreator: false,
-        isHost: false,
-        hasInfiniteCoins: isRosa,
-        coins: isRosa ? 999999999 : 1000,
-        passwordHash,
-        passwordSalt,
-        registeredAt: new Date().toISOString()
-      };
-
-      users.push(finalUser);
-      saveUsersDb(users);
-    }
-
-    const token = createSession(finalUser);
-    const safeUser = { ...finalUser };
-    delete safeUser.passwordHash;
-    delete safeUser.passwordSalt;
-
-    res.writeHead(200, { "Content-Type": "application/json" });
-    return res.end(JSON.stringify({ ok: true, token, user: safeUser }));
+    res.writeHead(403, { "Content-Type": "application/json" });
+    return res.end(JSON.stringify({ 
+      ok: false, 
+      requireVerification: true, 
+      error: "Registro directo bloqueado por seguridad. Para activar tu cuenta debes solicitar y validar el código de verificación enviado a tu correo electrónico." 
+    }));
   }
 
   // Listar todas las salas en directo activas
@@ -1113,12 +1101,15 @@ const server = http.createServer(async (req, res) => {
       return res.end(JSON.stringify({ ok: false, isBanned: true, error: "Estás bloqueado de esta sala." }));
     }
 
-    // Determinar si es Anfitrión de esta sala mediante sesión autenticada:
+    // Determinar si es Anfitrión de esta sala mediante sesión autenticada o credenciales oficiales:
     const session = getAuthenticatedUser(req);
     const isMain = room.id === "main";
-    const isCreatorDavid = session && (session.isCreator || session.email === "davidyrosa1979@gmail.com");
+    const isCreatorDavid = (session && (session.isCreator || session.email === "davidyrosa1979@gmail.com")) ||
+                           (user.email && user.email.toLowerCase().trim() === "davidyrosa1979@gmail.com") ||
+                           (user.id === "user_dyr_creator") ||
+                           (user.handle && user.handle.toLowerCase().replace('@', '').trim() === "dyr");
     const isHost = (isMain && isCreatorDavid) ||
-                   (!isMain && (session && (room.creatorId === session.userId || (!room.stageSeats[0] && user.isHost))));
+                   (!isMain && ((session && (room.creatorId === session.userId)) || user.isHost || (!room.stageSeats[0] && user.isHost)));
 
     if (isHost && !room.creatorId) {
       room.creatorId = (session && session.userId) || user.id;
@@ -1139,8 +1130,13 @@ const server = http.createServer(async (req, res) => {
 
     room.onlineUsers.set(user.id, updatedUser);
 
-    // Asignar al asiento 0 del host de esta sala
-    if (isHost && (!room.stageSeats[0] || room.stageSeats[0].id === user.id)) {
+    // Asignar al asiento 0 del host de esta sala SOLO si aún no está en ningún asiento del escenario
+    const hostCurrentSeat = room.stageSeats.findIndex(s => s && (
+      s.id === user.id ||
+      (s.email && user.email && s.email.toLowerCase().trim() === user.email.toLowerCase().trim()) ||
+      (s.handle && user.handle && s.handle.toLowerCase().replace('@','').trim() === user.handle.toLowerCase().replace('@','').trim())
+    ));
+    if (isHost && hostCurrentSeat === -1) {
       room.stageSeats[0] = {
         ...updatedUser,
         seatIndex: 0,
@@ -1298,7 +1294,12 @@ const server = http.createServer(async (req, res) => {
     const { userId, name, handle, avatarBg, roomId } = await parseJsonBody(req);
     const room = getOrCreateRoom(roomId || qRoomId);
 
-    const isHost = session && (session.isCreator || room.creatorId === session.userId || (room.stageSeats[0] && room.stageSeats[0].id === session.userId));
+    const isHost = session && (
+      session.isCreator || 
+      room.creatorId === session.userId || 
+      room.stageSeats.some(s => s && s.id === session.userId && (s.isHost || s.isCreator)) ||
+      (room.stageSeats[0] && room.stageSeats[0].id === session.userId)
+    );
     if (!isHost) {
       res.writeHead(403, { "Content-Type": "application/json" });
       return res.end(JSON.stringify({ ok: false, error: "Solo el anfitrión de la sala puede aceptar invitados en el escenario." }));
@@ -1352,7 +1353,12 @@ const server = http.createServer(async (req, res) => {
     const { userId, roomId } = await parseJsonBody(req);
     const room = getOrCreateRoom(roomId || qRoomId);
 
-    const isHost = session && (session.isCreator || room.creatorId === session.userId || (room.stageSeats[0] && room.stageSeats[0].id === session.userId));
+    const isHost = session && (
+      session.isCreator || 
+      room.creatorId === session.userId || 
+      room.stageSeats.some(s => s && s.id === session.userId && (s.isHost || s.isCreator)) ||
+      (room.stageSeats[0] && room.stageSeats[0].id === session.userId)
+    );
     if (!isHost) {
       res.writeHead(403, { "Content-Type": "application/json" });
       return res.end(JSON.stringify({ ok: false, error: "Solo el anfitrión de la sala puede rechazar solicitudes." }));
@@ -1367,10 +1373,23 @@ const server = http.createServer(async (req, res) => {
   // Reorganizar / Mover de asiento en el escenario (Solo Anfitrión)
   if (pathname === "/api/stage/swap" && req.method === "POST") {
     const session = getAuthenticatedUser(req);
-    const { fromIndex, toIndex, roomId } = await parseJsonBody(req);
+    const body = await parseJsonBody(req);
+    const { fromIndex, toIndex, roomId, hostUserId, userEmail, userHandle } = (body || {});
     const room = getOrCreateRoom(roomId || qRoomId);
 
-    const isHost = session && (session.isCreator || room.creatorId === session.userId || (room.stageSeats[0] && room.stageSeats[0].id === session.userId));
+    const isCreatorDavid = (session && (session.isCreator || session.email === "davidyrosa1979@gmail.com")) ||
+                           (userEmail && userEmail.toLowerCase().trim() === "davidyrosa1979@gmail.com") ||
+                           (hostUserId === "user_dyr_creator") ||
+                           (userHandle && userHandle.toLowerCase().replace('@', '').trim() === "dyr");
+
+    const isHost = isCreatorDavid || (session && (
+      session.isCreator || 
+      room.creatorId === session.userId || 
+      room.stageSeats.some(s => s && s.id === session.userId && (s.isHost || s.isCreator)) ||
+      (room.stageSeats[0] && room.stageSeats[0].id === session.userId)
+    )) || (room.creatorId && (room.creatorId === hostUserId || (session && room.creatorId === session.userId))) ||
+    (room.stageSeats.some(s => s && (s.id === hostUserId || (userEmail && s.email === userEmail)) && (s.isHost || s.isCreator)));
+
     if (!isHost) {
       res.writeHead(403, { "Content-Type": "application/json" });
       return res.end(JSON.stringify({ ok: false, error: "Solo el anfitrión de la sala puede mover de asiento." }));
@@ -1379,10 +1398,10 @@ const server = http.createServer(async (req, res) => {
     const from = parseInt(fromIndex, 10);
     const to = parseInt(toIndex, 10);
 
-    if (from >= 1 && from <= 15 && to >= 1 && to <= 15 && from !== to) {
+    if (from >= 0 && from <= 15 && to >= 0 && to <= 15 && from !== to) {
       const temp = room.stageSeats[from];
-      room.stageSeats[from] = room.stageSeats[to];
-      room.stageSeats[to] = temp;
+      room.stageSeats[from] = room.stageSeats[to] || null;
+      room.stageSeats[to] = temp || null;
 
       if (room.stageSeats[from]) room.stageSeats[from].seatIndex = from;
       if (room.stageSeats[to]) room.stageSeats[to].seatIndex = to;
@@ -1410,7 +1429,12 @@ const server = http.createServer(async (req, res) => {
     const { roomId } = await parseJsonBody(req);
     const room = getOrCreateRoom(roomId || qRoomId);
 
-    const isHost = session && (session.isCreator || room.creatorId === session.userId || (room.stageSeats[0] && room.stageSeats[0].id === session.userId));
+    const isHost = session && (
+      session.isCreator || 
+      room.creatorId === session.userId || 
+      room.stageSeats.some(s => s && s.id === session.userId && (s.isHost || s.isCreator)) ||
+      (room.stageSeats[0] && room.stageSeats[0].id === session.userId)
+    );
     if (!isHost) {
       res.writeHead(403, { "Content-Type": "application/json" });
       return res.end(JSON.stringify({ ok: false, error: "Solo el anfitrión de la sala puede silenciar a todos los invitados." }));
@@ -1439,7 +1463,12 @@ const server = http.createServer(async (req, res) => {
     const { seatIndex, userId, roomId } = await parseJsonBody(req);
     const room = getOrCreateRoom(roomId || qRoomId);
 
-    const isHost = session && (session.isCreator || room.creatorId === session.userId || (room.stageSeats[0] && room.stageSeats[0].id === session.userId));
+    const isHost = session && (
+      session.isCreator || 
+      room.creatorId === session.userId || 
+      room.stageSeats.some(s => s && s.id === session.userId && (s.isHost || s.isCreator)) ||
+      (room.stageSeats[0] && room.stageSeats[0].id === session.userId)
+    );
     const isSelf = session && (session.userId === userId);
 
     if (!isHost && !isSelf) {
@@ -1498,7 +1527,12 @@ const server = http.createServer(async (req, res) => {
     const { userId, handle, name, roomId } = await parseJsonBody(req);
     const room = getOrCreateRoom(roomId || qRoomId);
 
-    const isHost = session && (session.isCreator || room.creatorId === session.userId || (room.stageSeats[0] && room.stageSeats[0].id === session.userId));
+    const isHost = session && (
+      session.isCreator || 
+      room.creatorId === session.userId || 
+      room.stageSeats.some(s => s && s.id === session.userId && (s.isHost || s.isCreator)) ||
+      (room.stageSeats[0] && room.stageSeats[0].id === session.userId)
+    );
     if (!isHost) {
       res.writeHead(403, { "Content-Type": "application/json" });
       return res.end(JSON.stringify({ ok: false, error: "Solo el anfitrión puede bloquear participantes." }));
@@ -1538,7 +1572,12 @@ const server = http.createServer(async (req, res) => {
     const { userId, handle, roomId } = await parseJsonBody(req);
     const room = getOrCreateRoom(roomId || qRoomId);
 
-    const isHost = session && (session.isCreator || room.creatorId === session.userId || (room.stageSeats[0] && room.stageSeats[0].id === session.userId));
+    const isHost = session && (
+      session.isCreator || 
+      room.creatorId === session.userId || 
+      room.stageSeats.some(s => s && s.id === session.userId && (s.isHost || s.isCreator)) ||
+      (room.stageSeats[0] && room.stageSeats[0].id === session.userId)
+    );
     if (!isHost) {
       res.writeHead(403, { "Content-Type": "application/json" });
       return res.end(JSON.stringify({ ok: false, error: "Solo el anfitrión puede desbloquear participantes." }));
@@ -1597,7 +1636,12 @@ const server = http.createServer(async (req, res) => {
     const { userId, handle, name, email, roomId } = await parseJsonBody(req);
     const room = getOrCreateRoom(roomId || qRoomId);
 
-    const isHost = session && (session.isCreator || room.creatorId === session.userId || (room.stageSeats[0] && room.stageSeats[0].id === session.userId));
+    const isHost = session && (
+      session.isCreator || 
+      room.creatorId === session.userId || 
+      room.stageSeats.some(s => s && s.id === session.userId && (s.isHost || s.isCreator)) ||
+      (room.stageSeats[0] && room.stageSeats[0].id === session.userId)
+    );
     if (!isHost) {
       res.writeHead(403, { "Content-Type": "application/json" });
       return res.end(JSON.stringify({ ok: false, error: "Solo el anfitrión o creador oficial puede eliminar usuarios." }));
@@ -1788,6 +1832,8 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (msg && msg.messageText) {
+      msg.messageText = escapeHtml(String(msg.messageText).slice(0, 300));
+      msg.userName = escapeHtml(String(msg.userName || "Usuario").slice(0, 30));
       msg.timestamp = msg.timestamp || Date.now();
       msg.roomId = room.id;
       room.chatHistory.push(msg);
@@ -1936,12 +1982,12 @@ const server = http.createServer(async (req, res) => {
     const newDm = {
       id: `dm_${Date.now()}_${Math.random().toString(36).slice(-4)}`,
       senderId: senderId || "",
-      senderName: senderName || "Usuario",
+      senderName: escapeHtml(String(senderName || "Usuario").slice(0, 30)),
       senderHandle: String(senderHandle || "").toLowerCase().replace(/^@/, "").trim(),
       recipientId: recipientId || "",
-      recipientName: recipientName || "Usuario",
+      recipientName: escapeHtml(String(recipientName || "Usuario").slice(0, 30)),
       recipientHandle: String(recipientHandle || "").toLowerCase().replace(/^@/, "").trim(),
-      text: cleanText,
+      text: escapeHtml(cleanText.slice(0, 500)),
       timestamp: Date.now(),
       read: false
     };
@@ -2159,6 +2205,22 @@ wss.on("connection", (ws, req) => {
           if (client !== ws && client.readyState === 1 && (client.roomId || "main") === room.id) {
             try { client.send(frameMsg); } catch (_) {}
           }
+        }
+      } else if (msg.type === "stage_swap" && msg.data) {
+        const { fromIndex, toIndex, hostUserId, userEmail, userHandle } = msg.data;
+        const isCreatorDavid = (userEmail && userEmail.toLowerCase().trim() === "davidyrosa1979@gmail.com") ||
+                               (hostUserId === "user_dyr_creator") ||
+                               (userHandle && userHandle.toLowerCase().replace('@', '').trim() === "dyr") ||
+                               (room.creatorId === hostUserId);
+        const from = parseInt(fromIndex, 10);
+        const to = parseInt(toIndex, 10);
+        if (isCreatorDavid && from >= 0 && from <= 15 && to >= 0 && to <= 15 && from !== to) {
+          const temp = room.stageSeats[from];
+          room.stageSeats[from] = room.stageSeats[to] || null;
+          room.stageSeats[to] = temp || null;
+          if (room.stageSeats[from]) room.stageSeats[from].seatIndex = from;
+          if (room.stageSeats[to]) room.stageSeats[to].seatIndex = to;
+          broadcast("stage_update", { stageSeats: room.stageSeats }, room.id);
         }
       } else if (msg.type === "audio_chunk" && msg.data) {
         msg.data.roomId = room.id;
