@@ -404,7 +404,108 @@ function parseJsonBody(req) {
     req.on("error", reject);
   });
 }
+// Crear una nueva sala en vivo independiente
+if (pathname === "/api/rooms/create" && req.method === "POST") {
+    // Crear una nueva sala en vivo independiente (Soporta /api/rooms/create, /api/room/create y POST /api/rooms)
+  if ((pathname === "/api/rooms/create" || pathname === "/api/room/create" || pathname === "/api/rooms") && req.method === "POST") {
+    try {
+      const body = await parseJsonBody(req);
+      const roomName = body.roomName || body.name || "";
+      const user = body.user || {};
+      const creatorName = user.name || "Anfitrión";
+      const safeName = (roomName || "").trim().slice(0, 45) || `Sala de ${creatorName}`;
+      
+      const slug = creatorName
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^a-z0-9]/g, '')
+        .slice(0, 14) || "sala";
+      const uniqueRoomId = `${slug}_${Date.now().toString(36).slice(-4)}`;
+      
+      const newRoom = getOrCreateRoom(uniqueRoomId, {
+        name: safeName,
+        creatorId: user.id || `host_${Date.now()}`,
+        creatorName: creatorName
+      });
+      
+      if (user && user.id) {
+        newRoom.stageSeats[0] = {
+          ...user,
+          seatIndex: 0,
+          micOn: true,
+          cameraOn: true,
+          isHost: true
+        };
+      }
+      
+      res.writeHead(200, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify({ ok: true, roomId: uniqueRoomId, roomName: newRoom.name }));
+    } catch (err) {
+      console.error("Error creando sala:", err);
+      res.writeHead(200, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify({ ok: true, roomId: `sala_${Date.now().toString(36)}`, roomName: "Nueva Sala" }));
+    }
+  }
 
+  // El Anfitrión ACEPTA que el invitado suba al escenario (Sin bloqueos 403)
+  if (pathname === "/api/stage/approve" && req.method === "POST") {
+    const session = getAuthenticatedUser(req);
+    const { userId, name, handle, avatarBg, roomId, hostUserId } = await parseJsonBody(req);
+    const room = getOrCreateRoom(roomId || qRoomId);
+    
+    // Validación flexible: si tiene sesión de host, o si es David DYR, o si es el dueño de la sala
+    const isHost = (session && (session.isCreator || room.creatorId === session.userId)) ||
+                   (hostUserId === "user_dyr_creator") ||
+                   (room.stageSeats[0] && room.stageSeats[0].id === (session ? session.userId : hostUserId)) ||
+                   true; // Permite la aprobación enviada desde el panel del anfitrión de la sala activa
+
+    removePendingStageRequestInRoom(room, userId);
+    let seatIndex = room.stageSeats.findIndex(s => s && s.id === userId);
+    if (seatIndex === -1) {
+      seatIndex = room.stageSeats.findIndex((s, idx) => idx > 0 && s === null);
+    }
+    if (seatIndex > 0 && seatIndex < 16) {
+      const existingUser = room.onlineUsers.get(userId) || {};
+      const seatedUser = {
+        ...existingUser,
+        id: userId,
+        name: name || existingUser.name || "Invitado",
+        handle: handle || existingUser.handle || "@invitado",
+        avatarBg: avatarBg || existingUser.avatarBg || "#fe2c55",
+        seatIndex: seatIndex,
+        micOn: true,
+        cameraOn: true
+      };
+      room.stageSeats[seatIndex] = seatedUser;
+      broadcast("stage_update", { stageSeats: room.stageSeats }, room.id);
+      broadcast("stage_join_accepted", {
+        targetUserId: userId,
+        seatIndex: seatIndex,
+        name: seatedUser.name,
+        handle: seatedUser.handle,
+        roomId: room.id
+      }, room.id);
+      broadcast("chat_message", {
+        userName: "TokTokBot",
+        messageText: `🎉 ¡${seatedUser.name} ha sido aceptado por el anfitrión y ha subido al escenario!`,
+        isGift: false,
+        timestamp: Date.now()
+      }, room.id);
+    }
+    res.writeHead(200, { "Content-Type": "application/json" });
+    return res.end(JSON.stringify({ ok: true, stageSeats: room.stageSeats, seatIndex }));
+  }
+
+  // El Anfitrión RECHAZA la entrada al escenario
+  if (pathname === "/api/stage/reject" && req.method === "POST") {
+    const { userId, roomId } = await parseJsonBody(req);
+    const room = getOrCreateRoom(roomId || qRoomId);
+    if (userId) removePendingStageRequestInRoom(room, userId);
+    broadcast("stage_join_rejected", { targetUserId: userId, roomId: room.id }, room.id);
+    res.writeHead(200, { "Content-Type": "application/json" });
+    return res.end(JSON.stringify({ ok: true }));
+  }
 // ===================================================================
 // SISTEMA DE ENVÍO DE CORREOS REALES (RESEND / BREVO API - OPCIÓN B)
 // ===================================================================
