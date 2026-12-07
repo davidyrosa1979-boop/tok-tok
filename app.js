@@ -7536,3 +7536,233 @@ function createOccupiedSeatElement(guest, seatIndex) {
         const vid = document.getElementById(`video-guest-${seatIndex}`);
         if (vid) {
           vid.srcObject = existingStream;
+// ===================================================================
+// SISTEMA BLINDADO DE PETICIONES DE ENTRADA AL ESCENARIO (+18)
+// ===================================================================
+(function initStageRequestSystem() {
+  let activeIncomingRequest = null;
+
+  // 1. FUNCIÓN PARA MOSTRAR EL CARTEL AL ANFITRIÓN
+  window.mostrarBannerPeticionEntrada = function(req) {
+    if (!req) return;
+    activeIncomingRequest = req;
+
+    const banner = document.getElementById("incomingRequestBanner");
+    const avatarEl = document.getElementById("reqAvatar");
+    const usernameEl = document.getElementById("reqUsername");
+
+    if (banner) {
+      const displayName = req.name || req.handle || "Invitado";
+      const userHandle = req.handle ? (req.handle.startsWith('@') ? req.handle : `@${req.handle}`) : "@invitado";
+
+      if (usernameEl) {
+        usernameEl.innerHTML = `<strong>${displayName}</strong> <span style="opacity:0.8;font-size:12px;">(${userHandle})</span>`;
+      }
+      if (avatarEl) {
+        avatarEl.textContent = displayName.substring(0, 2).toUpperCase();
+        if (req.avatarBg) avatarEl.style.background = req.avatarBg;
+      }
+
+      // Estilos forzados para garantizar que se vea arriba y flotando sobre el video
+      banner.style.cssText = "display: flex !important; position: fixed !important; top: 75px !important; left: 50% !important; transform: translateX(-50%) !important; z-index: 999999 !important; background: #121420 !important; border: 2px solid #fe2c55 !important; border-radius: 14px !important; box-shadow: 0 8px 30px rgba(0,0,0,0.85) !important; padding: 12px 18px !important;";
+
+      if (navigator.vibrate) {
+        try { navigator.vibrate([150, 80, 150]); } catch (_) {}
+      }
+      if (typeof playSoundFx === "function") playSoundFx('join');
+    }
+  };
+
+  window.ocultarBannerPeticionEntrada = function() {
+    const banner = document.getElementById("incomingRequestBanner");
+    if (banner) banner.style.display = "none";
+    activeIncomingRequest = null;
+  };
+
+  // 2. ENLAZAR BOTONES ACEPTAR Y RECHAZAR (EJECUCIÓN INMEDIATA)
+  function setupBannerButtons() {
+    const acceptBtn = document.getElementById("acceptIncomingReqBtn");
+    const rejectBtn = document.getElementById("rejectIncomingReqBtn");
+    const simBtn = document.getElementById("simulateRequestBtn");
+
+    if (acceptBtn) {
+      acceptBtn.onclick = function(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!activeIncomingRequest) return;
+
+        const payload = {
+          userId: activeIncomingRequest.userId,
+          name: activeIncomingRequest.name,
+          handle: activeIncomingRequest.handle,
+          avatarBg: activeIncomingRequest.avatarBg,
+          roomId: (typeof TokTokState !== "undefined" && TokTokState.roomId) ? TokTokState.roomId : "main"
+        };
+
+        // Avisar por WebSocket
+        if (typeof realtimeSocket !== "undefined" && realtimeSocket && realtimeSocket.readyState === 1) {
+          realtimeSocket.send(JSON.stringify({
+            type: "stage_join_approve",
+            data: payload,
+            roomId: payload.roomId
+          }));
+        }
+
+        // Avisar por HTTP API
+        fetch("/api/stage/approve", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        }).catch(console.error);
+
+        if (typeof TokTokState !== "undefined" && TokTokState.pendingRequests) {
+          TokTokState.pendingRequests = TokTokState.pendingRequests.filter(r => r.userId !== payload.userId);
+        }
+        ocultarBannerPeticionEntrada();
+        if (typeof playSoundFx === "function") playSoundFx('pop');
+      };
+    }
+
+    if (rejectBtn) {
+      rejectBtn.onclick = function(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!activeIncomingRequest) return;
+
+        const payload = {
+          userId: activeIncomingRequest.userId,
+          roomId: (typeof TokTokState !== "undefined" && TokTokState.roomId) ? TokTokState.roomId : "main"
+        };
+
+        if (typeof realtimeSocket !== "undefined" && realtimeSocket && realtimeSocket.readyState === 1) {
+          realtimeSocket.send(JSON.stringify({
+            type: "stage_join_reject",
+            data: payload,
+            roomId: payload.roomId
+          }));
+        }
+
+        fetch("/api/stage/reject", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        }).catch(console.error);
+
+        if (typeof TokTokState !== "undefined" && TokTokState.pendingRequests) {
+          TokTokState.pendingRequests = TokTokState.pendingRequests.filter(r => r.userId !== payload.userId);
+        }
+        ocultarBannerPeticionEntrada();
+      };
+    }
+
+    // Botón de prueba "Simular Petición" del dock
+    if (simBtn) {
+      simBtn.onclick = function(e) {
+        e.preventDefault();
+        mostrarBannerPeticionEntrada({
+          userId: "sim_" + Date.now(),
+          name: "Carlos Gómez",
+          handle: "carlos_live",
+          avatarBg: "#25f4ee"
+        });
+      };
+    }
+  }
+
+  // 3. INTERCEPTOR UNIVERSAL DEL WEBSOCKET (Recibe stage_join_request sin modificar el resto de app.js)
+  function hookWebSocketMessages() {
+    if (typeof realtimeSocket !== "undefined" && realtimeSocket) {
+      const origHandler = realtimeSocket.onmessage;
+      realtimeSocket.onmessage = function(event) {
+        try {
+          const msg = JSON.parse(event.data);
+          if (msg && (msg.type === "stage_join_request" || msg.type === "stage_request")) {
+            const reqData = msg.data || msg;
+            // Si soy el Host o el Creador, muestro el cartel
+            const isHost = (typeof TokTokState !== "undefined" && TokTokState.localUser) &&
+              (TokTokState.localUser.isHost || 
+               TokTokState.localUser.isCreator || 
+               TokTokState.localUser.id === "user_dyr_creator" ||
+               (TokTokState.stageSeats && TokTokState.stageSeats[0] && TokTokState.stageSeats[0].id === TokTokState.localUser.id));
+
+            if (isHost) {
+              mostrarBannerPeticionEntrada(reqData);
+            }
+          }
+          if (msg && msg.type === "stage_join_accepted") {
+            const data = msg.data || msg;
+            if (typeof TokTokState !== "undefined" && data.targetUserId === TokTokState.localUser.id) {
+              alert("🎉 ¡El anfitrión te ha aceptado! Subiendo al escenario...");
+              if (typeof setupLocalCamera === "function") {
+                setupLocalCamera().then(() => {
+                  TokTokState.localUser.cameraOn = true;
+                  TokTokState.localUser.micOn = true;
+                });
+              }
+            }
+          }
+          if (msg && msg.type === "stage_join_rejected") {
+            const data = msg.data || msg;
+            if (typeof TokTokState !== "undefined" && data.targetUserId === TokTokState.localUser.id) {
+              alert("El anfitrión no puede aceptarte en este momento.");
+            }
+          }
+        } catch (_) {}
+
+        if (typeof origHandler === "function") {
+          return origHandler.apply(this, arguments);
+        }
+      };
+    }
+  }
+
+  // 4. FUNCIÓN QUE LLAMA EL INVITADO PARA PEDIR SUBIR AL ESCENARIO
+  window.solicitarUnirseAlEscenario = function() {
+    const local = (typeof TokTokState !== "undefined") ? TokTokState.localUser : {};
+    const currentRoom = (typeof TokTokState !== "undefined") ? TokTokState.roomId : "main";
+
+    const reqPayload = {
+      userId: local.id || `user_${Date.now()}`,
+      name: local.name || "Invitado",
+      handle: local.handle || "invitado",
+      avatarBg: local.avatarBg || "#fe2c55",
+      roomId: currentRoom
+    };
+
+    if (typeof realtimeSocket !== "undefined" && realtimeSocket && realtimeSocket.readyState === 1) {
+      realtimeSocket.send(JSON.stringify({
+        type: "stage_join_request",
+        data: reqPayload,
+        roomId: currentRoom
+      }));
+    }
+
+    fetch("/api/stage/request", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(reqPayload)
+    }).then(r => r.json()).then(data => {
+      if (data && data.ok) {
+        alert("📡 Petición enviada al anfitrión. Espera a que te acepte.");
+      }
+    }).catch(console.error);
+  };
+
+  // 5. PERMITIR AL INVITADO PULSAR CUALQUIER ASIENTO VACÍO DE LA SALA PARA UNIRSE
+  document.addEventListener("click", function(e) {
+    const target = e.target.closest(".guest-slot");
+    if (target && target.dataset.slotType === "empty") {
+      const isMeOnStage = typeof isUserOnStage === "function" ? isUserOnStage() : false;
+      if (!isMeOnStage) {
+        if (confirm("¿Quieres solicitar unirte al escenario con cámara y micrófono?")) {
+          window.solicitarUnirseAlEscenario();
+        }
+      }
+    }
+  });
+
+  // 6. ACTIVACIÓN INMEDIATA (Sin esperar a DOMContentLoaded)
+  setupBannerButtons();
+  setTimeout(hookWebSocketMessages, 500);
+  setTimeout(hookWebSocketMessages, 2000);
+})();
